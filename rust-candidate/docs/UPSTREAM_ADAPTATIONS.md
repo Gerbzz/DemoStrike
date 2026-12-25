@@ -1,6 +1,6 @@
 # Upstream interface adaptation
 
-Pinned upstream: `akiver/cs-demo-manager@7270bc95c8cab87b7f9ddd490fea13c6eda3ace7`.
+Pinned upstream: `akiver/cs-demo-manager@5f394d4d628b967ea106fbb08f74108e34aa7c08` (version 3.21.1 + 56 commits; both adapted match-score blobs below are unchanged from `7270bc95`).
 
 The separately runnable proof retains only the upstream workflow order and component responsibilities from `src/ui/matches/matches.tsx`, `src/ui/matches/table/matches-table.tsx`, and `src/ui/match/overview/match-overview.tsx`: fetch status, action bar, matches table, selected match overview, and detail sections. `src/App.tsx` is a custom adaptation to a typed `invoke` bridge and DemoStrike SQLite; it is not the original CS Demo Manager renderer. The original source files and their dependency tree are now staged unchanged in `upstream/cs-demo-manager/` for actual migration. They cannot run in Tauri until Redux initialization, PostgreSQL response types, WebSocket contracts, preload methods and assets are replaced faithfully; see `UPSTREAM_BASELINE.md`.
 

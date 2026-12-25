@@ -11,7 +11,7 @@ type RowProps = {
 
 function Row({ title, value, tooltip }: RowProps) {
   return (
-    <Tooltip content={<div className="max-w-[300px]">{tooltip}</div>}>
+    <Tooltip content={<div className="max-w-300">{tooltip}</div>}>
       <div>
         <PanelRow>
           <p>{title}</p>
@@ -60,7 +60,7 @@ export function PlayerUtilitiesPanel({
       />
       <Row
         tooltip={<Trans>On average, how much damage is dealt to enemies with HE grenades thrown by the player.</Trans>}
-        title={<Trans context="Panel label">Avg HE damages</Trans>}
+        title={<Trans context="Panel label">Avg HE damage</Trans>}
         value={averageHeGrenadeDamage}
       />
       <Row

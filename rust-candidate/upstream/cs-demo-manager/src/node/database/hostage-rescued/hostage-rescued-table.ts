@@ -1,4 +1,4 @@
-import type { Generated } from 'kysely';
+import type { Generated, Selectable } from 'kysely';
 import type { ColumnID } from 'csdm/common/types/column-id';
 
 export type HostageRescuedTable = {
@@ -6,7 +6,6 @@ export type HostageRescuedTable = {
   match_checksum: string;
   round_number: number;
   tick: number;
-  frame: number;
   hostage_entity_id: number;
   player_steam_id: string;
   is_player_controlling_bot: boolean;
@@ -14,3 +13,5 @@ export type HostageRescuedTable = {
   y: number;
   z: number;
 };
+
+export type HostageRescuedRow = Selectable<HostageRescuedTable>;

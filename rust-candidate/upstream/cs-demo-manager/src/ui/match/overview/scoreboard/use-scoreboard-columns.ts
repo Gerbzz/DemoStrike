@@ -9,9 +9,12 @@ import { ScoreboardAvatarCell } from './scoreboard-avatar-cell';
 import { BansCell } from './bans-cell';
 import { killDeathDiffSortFunction } from 'csdm/ui/components/table/kill-death-diff-sort-function';
 import { TagsCell } from 'csdm/ui/components/table/cells/tags-cell';
+import { nullableNumberSortFunction } from 'csdm/ui/components/table/nullable-number-sort-function';
+import { useFormatTimeToDamage } from 'csdm/ui/hooks/use-format-time-to-damage';
 
 export function useScoreboardColumns(isDefuseMap: boolean) {
   const { t } = useLingui();
+  const formatTimeToDamage = useFormatTimeToDamage({ showUnit: false });
 
   const columns: Column<MatchPlayer>[] = [
     {
@@ -192,11 +195,11 @@ export function useScoreboardColumns(isDefuseMap: boolean) {
       }),
       headerTooltip: t({
         context: 'Table header tooltip',
-        message: 'Damages',
+        message: 'Damage',
       }),
       visibilityText: t({
         context: 'Dropdown column visibility',
-        message: 'Damages',
+        message: 'Damage',
       }),
       width: 60,
       maxWidth: 100,
@@ -219,6 +222,50 @@ export function useScoreboardColumns(isDefuseMap: boolean) {
       formatter: (value: number) => {
         return roundNumber(value, 1);
       },
+    },
+    {
+      id: 'average-time-to-damage',
+      accessor: 'averageTimeToDamage',
+      headerText: t({
+        context: 'Table header average time to damage',
+        message: 'TTD',
+      }),
+      headerTooltip: t({
+        context: 'Table header tooltip',
+        message:
+          'Average time in milliseconds between the moment the player saw an enemy and the moment they damaged them',
+      }),
+      visibilityText: t({
+        context: 'Dropdown column visibility',
+        message: 'Average time to damage',
+      }),
+      width: 50,
+      maxWidth: 100,
+      textAlign: 'right',
+      formatter: formatTimeToDamage,
+      sortFunction: nullableNumberSortFunction,
+    },
+    {
+      id: 'average-time-to-kill',
+      accessor: 'averageTimeToKill',
+      headerText: t({
+        context: 'Table header average time to kill',
+        message: 'TTK',
+      }),
+      headerTooltip: t({
+        context: 'Table header tooltip',
+        message:
+          'Average time in milliseconds between the moment the player saw an enemy and the moment they killed them',
+      }),
+      visibilityText: t({
+        context: 'Dropdown column visibility',
+        message: 'Average time to kill',
+      }),
+      width: 50,
+      maxWidth: 100,
+      textAlign: 'right',
+      formatter: formatTimeToDamage,
+      sortFunction: nullableNumberSortFunction,
     },
     {
       id: 'adr',
@@ -460,7 +507,7 @@ export function useScoreboardColumns(isDefuseMap: boolean) {
       }),
       headerTooltip: t({
         context: 'Table header tooltip',
-        message: 'First Trade Kills (Kill revenged within 5s after a teammate died)',
+        message: 'First Trade Kills (Kill that revenged the first death of the round within 5s)',
       }),
       visibilityText: t({
         context: 'Dropdown column visibility',
@@ -479,7 +526,7 @@ export function useScoreboardColumns(isDefuseMap: boolean) {
       }),
       headerTooltip: t({
         context: 'Table header tooltip',
-        message: 'First Trade Deaths (Death revenged by a teammate within 5s after the player died)',
+        message: 'First Trade Deaths (First death of the round, revenged by a teammate within 5s)',
       }),
       visibilityText: t({
         context: 'Dropdown column visibility',

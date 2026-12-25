@@ -3,7 +3,8 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { Game, GrenadeName, TeamNumber, WeaponName } from 'csdm/common/types/counter-strike';
 import type { Map } from 'csdm/common/types/map';
 import type { Kill } from 'csdm/common/types/kill';
-import type { GrenadePosition } from 'csdm/common/types/grenade-position';
+import type { GrenadeTimeline } from 'csdm/common/types/grenade-timeline';
+import { defaultSettings } from 'csdm/node/settings/default-settings';
 import { Viewer2D } from 'csdm/ui/match/viewer-2d/viewer-2d';
 import { ViewerContext } from 'csdm/ui/match/viewer-2d/viewer-context';
 import { buildPlayerId } from 'csdm/ui/match/viewer-2d/build-player-id';
@@ -81,25 +82,36 @@ function playerPosition(frame: ViewerPlayerFrame, checksum: string, roundNumber:
   };
 }
 
-function grenadePosition(frame: ViewerGrenadeFrame, checksum: string, roundNumber: number,
-  fireSubtype?: 'molotov' | 'incendiary'): GrenadePosition | null {
-  const name = grenadeName(frame.grenadeType, fireSubtype);
-  if (!name) return null;
-  return {
-    id: `${frame.trajectoryIndex}-${frame.tick}`,
-    matchChecksum: checksum,
-    roundNumber,
-    tick: frame.tick,
-    frame: Number.NaN,
-    grenadeId: String(frame.entityId),
-    projectileId: String(frame.trajectoryIndex),
-    grenadeName: name,
-    x: frame.x, y: frame.y, z: frame.z,
-    throwerSteamId: frame.throwerSteamid ?? '',
-    throwerName: '', throwerTeamName: '', throwerSide: TeamNumber.UNASSIGNED,
-    throwerVelocityX: Number.NaN, throwerVelocityY: Number.NaN,
-    throwerVelocityZ: Number.NaN, throwerYaw: Number.NaN, throwerPitch: Number.NaN,
-  };
+function grenadeTimelinesFromFrames(
+  frames: ViewerGrenadeFrame[],
+  fireSubtypes: globalThis.Map<number, 'molotov' | 'incendiary'>,
+): GrenadeTimeline[] {
+  const byTrajectory = new globalThis.Map<number, GrenadeTimeline>();
+  for (const frame of frames) {
+    const name = grenadeName(frame.grenadeType, fireSubtypes.get(frame.trajectoryIndex));
+    if (!name) continue;
+    let timeline = byTrajectory.get(frame.trajectoryIndex);
+    if (!timeline) {
+      timeline = {
+        grenadeId: String(frame.entityId),
+        projectileId: String(frame.trajectoryIndex),
+        grenadeName: name,
+        throwerSteamId: frame.throwerSteamid ?? '',
+        throwerName: '',
+        throwerTeamName: '',
+        throwerSide: TeamNumber.UNASSIGNED,
+        throwerVelocityX: Number.NaN,
+        throwerVelocityY: Number.NaN,
+        throwerVelocityZ: Number.NaN,
+        throwerYaw: Number.NaN,
+        throwerPitch: Number.NaN,
+        positions: [],
+      };
+      byTrajectory.set(frame.trajectoryIndex, timeline);
+    }
+    timeline.positions.push({ tick: frame.tick, x: frame.x, y: frame.y, z: frame.z });
+  }
+  return [...byTrajectory.values()];
 }
 
 function observedKills(detail: MatchDetail, recorded: RecordedRound, frames: Frames, checksum: string, start: number, end: number): Kill[] {
@@ -159,11 +171,18 @@ function NativeOriginalViewer({ detail, recorded, meta, frames, radarBitmap, ini
   const [lowerRadarOffsetX, setLowerRadarOffsetX] = useState(0);
   const [lowerRadarOffsetY, setLowerRadarOffsetY] = useState(0);
   const [lowerRadarOpacity, setLowerRadarOpacity] = useState(1);
-  const playerPositions = useMemo(() => frames.players.map((frame) => playerPosition(frame, checksum!, recorded.roundNumber)), [frames.players, checksum, recorded.roundNumber]);
+  const currentPlayersPositions = useMemo(
+    () => frames.players
+      .filter((frame) => frame.tick === currentTick)
+      .map((frame) => playerPosition(frame, checksum!, recorded.roundNumber)),
+    [frames.players, currentTick, checksum, recorded.roundNumber],
+  );
   const fireSubtypes = useMemo(() => observedFireSubtypes(meta, frames.grenades), [meta, frames.grenades]);
-  const grenadePositions = useMemo(() => frames.grenades.map((frame) =>
-    grenadePosition(frame, checksum!, recorded.roundNumber, fireSubtypes.get(frame.trajectoryIndex)))
-    .filter((row): row is GrenadePosition => row !== null), [frames.grenades, checksum, recorded.roundNumber, fireSubtypes]);
+  const grenadeTimelines = useMemo(
+    () => grenadeTimelinesFromFrames(frames.grenades, fireSubtypes),
+    [frames.grenades, fireSubtypes],
+  );
+  const viewerSettings = useMemo(() => ({ ...defaultSettings.viewer2D, isBombDamageVisible: false }), []);
   const lifecycle = useMemo(() => observedGrenadeEvents(meta, checksum!), [meta, checksum]);
   const bombs = useMemo(() => observedBombTimeline(meta, checksum!), [meta, checksum]);
   const kills = useMemo(() => observedKills(detail, recorded, frames, checksum!, start, end), [detail, recorded, frames, checksum, start, end]);
@@ -183,15 +202,19 @@ function NativeOriginalViewer({ detail, recorded, meta, frames, radarBitmap, ini
     changeRound, volume: 1, updateVolume: () => {}, updateAudioOffset: () => {},
     resetAudioOffset: () => {}, loadAudioFile: async () => {}, unloadAudioFile: () => {},
     audioBytes: new Uint8Array(), map, game: Game.CS2,
-    kills, round, shots: [], playerPositions,
+    kills, round, shots: [], currentPlayersPositions, bombCarrierPositions: [],
     hostagesPickUpStart: [], heGrenadesExplode: lifecycle.heGrenadesExplode,
     flashbangsExplode: lifecycle.flashbangsExplode,
     smokesStart: lifecycle.smokesStart, decoysStart: lifecycle.decoysStart,
-    hostagesPickedUp: [], hostagePositions: [],
-    grenadePositions, infernoPositions: [], chickenPositions: [],
+    hostagesPickedUp: [], hostageTimelines: [],
+    grenadeTimelines, infernoTimelines: [], chickenTimelines: [],
     bombsPlantStart: [], bombsDefuseStart: [],
     bombExploded: bombs.bombExploded, bombPlanted: bombs.bombPlanted,
-    bombDefused: bombs.bombDefused, shouldDrawBombs: bombs.bombPlanted !== null,
+    bombDefused: bombs.bombDefused, bombDamage: null, bombDamageModel: 'legacy',
+    shouldDrawBombs: bombs.bombPlanted !== null,
+    settings: viewerSettings,
+    updateSettings: async () => {},
+    resetSettings: async () => {},
     focusedPlayerId, updateFocusedPlayerId: (id: string) => setFocusedPlayerId((value) => value === id ? undefined : id),
     lowerRadarOffsetX, setLowerRadarOffsetX, lowerRadarOffsetY, setLowerRadarOffsetY,
     lowerRadarOpacity, setLowerRadarOpacity,

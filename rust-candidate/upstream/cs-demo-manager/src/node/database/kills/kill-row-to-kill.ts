@@ -7,7 +7,6 @@ export function killRowToKill(row: KillRow): Kill {
     matchChecksum: row.match_checksum,
     roundNumber: row.round_number,
     tick: row.tick,
-    frame: row.frame,
     weaponName: row.weapon_name,
     weaponType: row.weapon_type,
     isHeadshot: row.is_headshot,
@@ -46,5 +45,6 @@ export function killRowToKill(row: KillRow): Kill {
     isThroughSmoke: row.is_through_smoke,
     isNoScope: row.is_no_scope,
     distance: row.distance,
+    timeToKill: row.time_to_kill >= 0 ? row.time_to_kill : null,
   };
 }

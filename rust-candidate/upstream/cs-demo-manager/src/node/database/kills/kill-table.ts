@@ -6,7 +6,6 @@ export type KillTable = {
   id: Generated<ColumnID>;
   match_checksum: string;
   tick: number;
-  frame: number;
   round_number: number;
   killer_steam_id: string;
   killer_name: string;
@@ -47,6 +46,8 @@ export type KillTable = {
   is_through_smoke: boolean;
   is_no_scope: boolean;
   distance: number;
+  // Milliseconds, -1 when not available.
+  time_to_kill: number;
 };
 
 export type KillRow = Selectable<KillTable>;

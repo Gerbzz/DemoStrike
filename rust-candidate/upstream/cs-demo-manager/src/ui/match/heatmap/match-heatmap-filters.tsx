@@ -5,7 +5,7 @@ import { HeatmapInputBlur } from 'csdm/ui/components/heatmap/input-blur';
 import { HeatmapSideSelect } from 'csdm/ui/components/heatmap/heatmap-side-select';
 import { HeatmapInputOpacity } from 'csdm/ui/components/heatmap/heatmap-input-opacity';
 import { useDispatch } from 'csdm/ui/store/use-dispatch';
-import { blurChanged, opacityChanged, radiusChanged } from './match-heatmap-actions';
+import { blurChanged, opacityChanged, radiusChanged, timeRangeChanged } from './match-heatmap-actions';
 import { HeatmapSelectEvent } from 'csdm/ui/components/heatmap/heatmap-select-event';
 import { useHeatmapState } from './use-heatmap-state';
 import { useHeatmapContext } from 'csdm/ui/components/heatmap/heatmap-context';
@@ -17,12 +17,27 @@ import { TeamsSelect } from 'csdm/ui/components/inputs/select/teams-select';
 import { PlayersSelect } from 'csdm/ui/components/inputs/select/players-select';
 import { HeatmapFilters } from 'csdm/ui/components/heatmap/heatmap-filters';
 import { ResetZoomButton } from 'csdm/ui/components/heatmap/reset-zoom-button';
+import { HeatmapTimeRangeSlider } from 'csdm/ui/components/heatmap/heatmap-time-range-slider';
+import { HeatmapPlantPhaseSelect } from 'csdm/ui/components/heatmap/heatmap-plant-phase-select';
+import { getMaxRoundDurationSeconds } from './get-max-round-duration-seconds';
 
 export function MatchHeatmapFilters() {
   const dispatch = useDispatch();
   const match = useCurrentMatch();
-  const { event, radarLevel, rounds, sides, teamNames, steamIds } = useHeatmapState();
+  const { event, radarLevel, rounds, sides, teamNames, steamIds, timeRange, plantPhase } = useHeatmapState();
   const { mapName, game, fetchPoints } = useHeatmapContext<Partial<MatchHeatmapFilter>>();
+
+  const maxRoundDurationSeconds = getMaxRoundDurationSeconds(match, rounds);
+  // The bomb plant mark is relevant only when a single round is selected
+  let bombPlantSeconds: number | null = null;
+  if (rounds.length === 1) {
+    const [roundNumber] = rounds;
+    const round = match.rounds.find((round) => round.number === roundNumber);
+    const bombPlanted = match.bombsPlanted.find((bombPlanted) => bombPlanted.roundNumber === roundNumber);
+    if (round !== undefined && bombPlanted !== undefined) {
+      bombPlantSeconds = (bombPlanted.tick - round.freezetimeEndTick) / match.tickrate;
+    }
+  }
 
   return (
     <HeatmapFilters>
@@ -62,6 +77,23 @@ export function MatchHeatmapFilters() {
         rounds={match.rounds}
         selectedRoundNumbers={rounds}
       />
+      <HeatmapTimeRangeSlider
+        timeRange={timeRange}
+        maxSeconds={maxRoundDurationSeconds}
+        bombPlantSeconds={bombPlantSeconds}
+        onChange={async (timeRange) => {
+          dispatch(timeRangeChanged(timeRange));
+          await fetchPoints({ timeRange });
+        }}
+      />
+      {match.bombsPlanted.length > 0 && (
+        <HeatmapPlantPhaseSelect
+          plantPhase={plantPhase}
+          onChange={async (plantPhase) => {
+            await fetchPoints({ plantPhase });
+          }}
+        />
+      )}
       <HeatmapSideSelect
         sides={sides}
         onChange={async (sides) => {

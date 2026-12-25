@@ -14,8 +14,8 @@ allowBuilds:
 
 catalog:
   node-gyp: 13.1.0
-  vite: npm:@voidzero-dev/vite-plus-core@1.0.0
-  vitest: 5.0.3
+  vite: npm:@voidzero-dev/vite-plus-core@1.5.1
+  vitest: 5.1.0
 
 overrides:
   node-gyp: 'catalog:'
@@ -32,8 +32,8 @@ peerDependencyRules:
 
 minimumReleaseAgeExclude:
   - '@akiver/cs-demo-analyzer'
+  - '@akiver/cs-spray-patterns'
   - 'csgo-protobuf'
   - csgo-sharecode
-  - framer-motion@13.4.3
-  - motion@13.4.3
-  - undici@8.11.1
+  - '@akiver/csgo-voice-extractor'
+  - electron@45.3.0

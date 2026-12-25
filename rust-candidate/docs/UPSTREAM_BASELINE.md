@@ -3,7 +3,7 @@
 ## Provenance and scope
 
 The source-only tree at `upstream/cs-demo-manager/` is copied byte for byte from
-[`akiver/cs-demo-manager@7270bc95c8cab87b7f9ddd490fea13c6eda3ace7`](https://github.com/akiver/cs-demo-manager/tree/7270bc95c8cab87b7f9ddd490fea13c6eda3ace7), version 3.20.1. Its upstream `LICENSE` is included; the root license is MIT, Copyright (c) 2014-present AkiVer. `tests/check_upstream_snapshot.py` checks all 2,827 staged upstream paths and Git blob IDs against `MIGRATION_LEDGER.csv`. The ledger marks these files `source_staged_unported` unless a separately tested adaptation already exists.
+[`akiver/cs-demo-manager@5f394d4d628b967ea106fbb08f74108e34aa7c08`](https://github.com/akiver/cs-demo-manager/tree/5f394d4d628b967ea106fbb08f74108e34aa7c08), version 3.21.1 (+56 commits). Its upstream `LICENSE` is included; the root license is MIT, Copyright (c) 2014-present AkiVer. `tests/check_upstream_snapshot.py` checks all 2,963 staged upstream paths and Git blob IDs against `MIGRATION_LEDGER.csv`. The ledger marks these files `source_staged_unported` unless a separately tested adaptation already exists.
 
 The tracked native `.node` add-on is excluded. The original InterVariable font is staged unmodified with the official Inter project's SIL Open Font License 1.1 notice (`LICENSE.inter.txt`), checked by Git blob ID. `static/`, build assets, plugins, and downloaded runtimes are not included. Their provenance and integration must be reviewed before packaging. No original file in this tree has been changed to make an unsupported feature appear to work.
 

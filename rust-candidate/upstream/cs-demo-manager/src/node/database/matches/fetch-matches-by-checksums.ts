@@ -15,9 +15,11 @@ import { fetchChickenDeaths } from '../chicken-death/fetch-chicken-deaths';
 import { fetchBombsPlanted } from '../bomb-planted/fetch-bombs-planted';
 import { fetchBombsDefused } from '../bomb-defused/fetch-bombs-defused';
 import { fetchBombsExploded } from '../bomb-exploded/fetch-bombs-exploded';
+import { fetchHostagesRescued } from '../hostage-rescued/fetch-hostages-rescued';
 import { fetchCollateralKillCountPerMatch } from './fetch-collateral-kill-count-per-match';
 import { fetchPlayersEconomies } from '../player-economies/fetch-player-economies';
 import { fetchMatchTeamsEconomyStats } from '../match/fetch-match-teams-economy-stats';
+import { fetchGrenadeBuys } from '../player-buy/fetch-grenade-buys';
 
 export async function fetchMatchesByChecksums(checksums: string[]) {
   const rows = await db
@@ -45,9 +47,11 @@ export async function fetchMatchesByChecksums(checksums: string[]) {
       bombsPlanted,
       bombsDefused,
       bombsExploded,
+      hostagesRescued,
       damages,
       blinds,
       playersEconomies,
+      grenadeBuys,
       shots,
       chatMessages,
       chickenDeaths,
@@ -60,9 +64,11 @@ export async function fetchMatchesByChecksums(checksums: string[]) {
       fetchBombsPlanted(checksum),
       fetchBombsDefused(checksum),
       fetchBombsExploded(checksum),
+      fetchHostagesRescued(checksum),
       fetchDamages(checksum),
       fetchPlayerBlinds(checksum),
       fetchPlayersEconomies(checksum),
+      fetchGrenadeBuys(checksum),
       fetchShots({
         checksum,
       }),
@@ -78,9 +84,11 @@ export async function fetchMatchesByChecksums(checksums: string[]) {
     match.bombsPlanted = bombsPlanted;
     match.bombsDefused = bombsDefused;
     match.bombsExploded = bombsExploded;
+    match.hostagesRescued = hostagesRescued;
     match.damages = damages;
     match.blinds = blinds;
     match.playersEconomies = playersEconomies;
+    match.grenadeBuys = grenadeBuys;
     match.shots = shots;
     match.chatMessages = chatMessages;
     match.chickenDeaths = chickenDeaths;

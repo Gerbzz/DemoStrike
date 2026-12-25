@@ -48,6 +48,7 @@ export const defaultSettings: Settings = {
   analyze: {
     maxConcurrentAnalyses: 4,
     analyzePositions: false,
+    computeTimeToDamage: true,
   },
   playback: {
     width: 1024,
@@ -81,6 +82,7 @@ export const defaultSettings: Settings = {
     recordingSystem: RecordingSystem.CounterStrike,
     recordingOutput: RecordingOutput.Video,
     closeGameAfterRecording: true,
+    keepRawFilesOnGameError: false,
     concatenateSequences: false,
     outputFileName: '',
     showXRay: true,
@@ -134,6 +136,7 @@ export const defaultSettings: Settings = {
     download5EPlayDemosInBackground: true,
     downloadRenownDemosAtStartup: true,
     downloadRenownDemosInBackground: true,
+    analyzeDownloadedDemos: false,
   },
   matches: {
     gameModes: [],
@@ -168,5 +171,14 @@ export const defaultSettings: Settings = {
   },
   ban: {
     ignoreBanBeforeFirstSeen: true,
+  },
+  viewer2D: {
+    showPlayerNames: true,
+    showChickens: true,
+    showDeaths: true,
+    showShots: true,
+    showKillsFeed: true,
+    isBombDamageVisible: true,
+    bombDamageOpacity: 0.8,
   },
 };

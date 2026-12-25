@@ -69,6 +69,7 @@
 
   --spacing-*: initial;
   --spacing-0: 0;
+  --spacing-2: 2px;
   --spacing-4: 4px;
   --spacing-8: 8px;
   --spacing-10: 10px;
@@ -111,9 +112,12 @@
   --min-width-40: 40px;
   --min-width-48: 48px;
 
+  --max-width-300: 300px;
+
   --transition-property-stroke-dashoffset: stroke-dashoffset;
 
   --transition-duration-85: 85ms;
+  --transition-duration-300: 300ms;
   --transition-duration-850: 850ms;
 
   --animate-grow-height: grow-height 0.3s ease-in;
@@ -189,7 +193,7 @@
   --light-orange-400: #e68619;
   --light-orange-500: #da7b11;
   --light-orange-600: #cb6f10;
-  --light-orange-700: #bd640d;
+  --light-orange-700: #ab590b;
 
   --dark-orange-400: #da7b11;
   --dark-orange-500: #e68619;

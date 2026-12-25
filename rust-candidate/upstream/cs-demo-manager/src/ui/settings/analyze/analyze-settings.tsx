@@ -1,13 +1,14 @@
 import React from 'react';
-import { SettingsView } from 'csdm/ui/settings/settings-view';
 import { ToggleAnalyzePositions } from './toggle-analyze-positions';
 import { MaxConcurrentAnalysesSelect } from './max-concurrent-analyses-select';
+import { ToggleComputeTimeToDamage } from './toggle-compute-time-to-damage';
 
 export function AnalyzeSettings() {
   return (
-    <SettingsView>
+    <>
       <MaxConcurrentAnalysesSelect />
       <ToggleAnalyzePositions />
-    </SettingsView>
+      <ToggleComputeTimeToDamage />
+    </>
   );
 }

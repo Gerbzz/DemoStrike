@@ -13,14 +13,19 @@ async function insertPlayersPositions({ outputFolderPath, demoName }: InsertOpti
     csvFilePath,
     tableName: 'player_positions',
     columns: [
-      'frame',
-      'tick',
-      'is_alive',
+      'round_number',
+      'player_steam_id',
+      'player_name',
+      'ticks',
       'x',
       'y',
       'z',
       'yaw',
       'flash_duration_remaining',
+      'is_ducking',
+      'is_airborne',
+      'state_ticks',
+      'is_alive',
       'side',
       'money',
       'health',
@@ -28,8 +33,6 @@ async function insertPlayersPositions({ outputFolderPath, demoName }: InsertOpti
       'has_helmet',
       'has_bomb',
       'has_defuse_kit',
-      'is_ducking',
-      'is_airborne',
       'is_scoping',
       'is_defusing',
       'is_planting',
@@ -41,9 +44,6 @@ async function insertPlayersPositions({ outputFolderPath, demoName }: InsertOpti
       'smgs',
       'rifles',
       'heavy',
-      'player_steam_id',
-      'player_name',
-      'round_number',
       'match_checksum',
     ],
   });
@@ -56,15 +56,10 @@ async function insertGrenadePositions({ outputFolderPath, demoName }: InsertOpti
     tableName: 'grenade_positions',
     csvFilePath,
     columns: [
-      'frame',
-      'tick',
       'round_number',
       'grenade_id',
       'projectile_id',
       'grenade_name',
-      'x',
-      'y',
-      'z',
       'thrower_steam_id',
       'thrower_name',
       'thrower_side',
@@ -74,6 +69,10 @@ async function insertGrenadePositions({ outputFolderPath, demoName }: InsertOpti
       'thrower_velocity_z',
       'thrower_yaw',
       'thrower_pitch',
+      'ticks',
+      'x',
+      'y',
+      'z',
       'match_checksum',
     ],
   });
@@ -86,16 +85,15 @@ async function insertInfernoPositions({ outputFolderPath, demoName }: InsertOpti
     tableName: 'inferno_positions',
     csvFilePath,
     columns: [
-      'frame',
-      'tick',
       'round_number',
+      'unique_id',
       'thrower_steam_id',
       'thrower_name',
-      'unique_id',
       'x',
       'y',
       'z',
-      'convex_hull_2d',
+      'ticks',
+      'convex_hulls_2d',
       'match_checksum',
     ],
   });
@@ -107,7 +105,7 @@ async function insertHostagePositions({ outputFolderPath, demoName }: InsertOpti
   await copyCsvIntoTable<HostagePositionTable>({
     tableName: 'hostage_positions',
     csvFilePath,
-    columns: ['frame', 'tick', 'round_number', 'x', 'y', 'z', 'state', 'match_checksum'],
+    columns: ['round_number', 'ticks', 'x', 'y', 'z', 'state_ticks', 'states', 'match_checksum'],
   });
 }
 
@@ -117,16 +115,11 @@ async function insertChickenPositions({ outputFolderPath, demoName }: InsertOpti
   await copyCsvIntoTable<ChickenPositionTable>({
     tableName: 'chicken_positions',
     csvFilePath,
-    columns: ['frame', 'tick', 'round_number', 'x', 'y', 'z', 'match_checksum'],
+    columns: ['round_number', 'ticks', 'x', 'y', 'z', 'match_checksum'],
   });
 }
 
-type InsertMatchPositionsParameters = {
-  demoName: string;
-  outputFolderPath: string;
-};
-
-export async function insertMatchPositions({ demoName, outputFolderPath }: InsertMatchPositionsParameters) {
+export async function insertMatchPositions({ demoName, outputFolderPath }: InsertOptions) {
   await Promise.all([
     insertPlayersPositions({
       outputFolderPath,

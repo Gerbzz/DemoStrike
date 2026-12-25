@@ -1,15 +1,16 @@
 import type { ReactNode } from 'react';
-import React, { createContext, useState } from 'react';
-import { useNavigate } from 'react-router';
+import React, { createContext, useMemo, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 import type { BombDefused } from 'csdm/common/types/bomb-defused';
 import type { BombPlanted } from 'csdm/common/types/bomb-planted';
 import type { BombExploded } from 'csdm/common/types/bomb-exploded';
-import type { GrenadePosition } from 'csdm/common/types/grenade-position';
-import type { HostagePosition } from 'csdm/common/types/hostage-position';
-import type { InfernoPosition } from 'csdm/common/types/inferno-position';
+import type { GrenadeTimeline } from 'csdm/common/types/grenade-timeline';
+import type { HostageTimeline } from 'csdm/common/types/hostage-timeline';
+import type { InfernoTimeline } from 'csdm/common/types/inferno-timeline';
 import type { Kill } from 'csdm/common/types/kill';
 import type { Map } from 'csdm/common/types/map';
 import type { PlayerPosition } from 'csdm/common/types/player-position';
+import type { PlayerTimeline } from 'csdm/common/types/player-timeline';
 import type { Round } from 'csdm/common/types/round';
 import type { Shot } from 'csdm/common/types/shot';
 import { useCurrentMatch } from '../use-current-match';
@@ -18,7 +19,7 @@ import type { BombPlantStart } from 'csdm/common/types/bomb-plant-start';
 import type { BombDefuseStart } from 'csdm/common/types/bomb-defuse-start';
 import type { HostagePickUpStart } from 'csdm/common/types/hostage-pick-up-start';
 import type { HostagePickedUp } from 'csdm/common/types/hostage-picked-up';
-import type { ChickenPosition } from 'csdm/common/types/chicken-position';
+import type { ChickenTimeline } from 'csdm/common/types/chicken-timeline';
 import type { DecoyStart } from 'csdm/common/types/decoy-start';
 import type { SmokeStart } from 'csdm/common/types/smoke-start';
 import type { HeGrenadeExplode } from 'csdm/common/types/he-grenade-explode';
@@ -36,6 +37,12 @@ import { useViewer2DState } from './use-viewer-state';
 import { deleteDemoAudioOffset, persistDemoAudioOffset } from './audio/audio-offset';
 import type { DrawingTool } from './drawing/use-drawable-canvas';
 import { isDefuseMapFromName } from 'csdm/common/counter-strike/is-defuse-map-from-name';
+import { findBombCarrierPositions, getPlayersPositionsAtTick } from './players-timelines';
+import type { DecodedMapBombDamage } from './bomb-damage/decode-map-bomb-damage';
+import type { Viewer2DSettings } from 'csdm/node/settings/settings';
+import { defaultSettings } from 'csdm/node/settings/default-settings';
+import { useSettings } from 'csdm/ui/settings/use-settings';
+import { useUpdateSettings } from 'csdm/ui/settings/use-update-settings';
 
 type ViewerMode = 'drawing' | 'playback';
 
@@ -67,23 +74,31 @@ type ViewerContext = {
   kills: Kill[];
   round: Round;
   shots: Shot[];
-  playerPositions: PlayerPosition[];
+  currentPlayersPositions: PlayerPosition[];
+  bombCarrierPositions: PlayerPosition[];
   hostagesPickUpStart: HostagePickUpStart[];
   heGrenadesExplode: HeGrenadeExplode[];
   flashbangsExplode: FlashbangExplode[];
   smokesStart: SmokeStart[];
   decoysStart: DecoyStart[];
   hostagesPickedUp: HostagePickedUp[];
-  hostagePositions: HostagePosition[];
-  grenadePositions: GrenadePosition[];
-  infernoPositions: InfernoPosition[];
-  chickenPositions: ChickenPosition[];
+  hostageTimelines: HostageTimeline[];
+  grenadeTimelines: GrenadeTimeline[];
+  infernoTimelines: InfernoTimeline[];
+  chickenTimelines: ChickenTimeline[];
   bombsPlantStart: BombPlantStart[];
   bombsDefuseStart: BombDefuseStart[];
   bombExploded: BombExploded | null;
   bombPlanted: BombPlanted | null;
   bombDefused: BombDefused | null;
+  bombDamage: DecodedMapBombDamage | null;
+  // "baked": shockwave data baked into the map (CS2 since July 2026), "legacy": radial model (CS:GO, older CS2 demos
+  // and maps without baked data).
+  bombDamageModel: 'baked' | 'legacy';
   shouldDrawBombs: boolean;
+  settings: Viewer2DSettings;
+  updateSettings: (settings: Partial<Viewer2DSettings>) => Promise<void>;
+  resetSettings: () => Promise<void>;
   focusedPlayerId: string | undefined;
   updateFocusedPlayerId: (id: string) => void;
   lowerRadarOffsetX: number;
@@ -108,13 +123,13 @@ type Props = {
   kills: Kill[];
   round: Round;
   shots: Shot[];
-  playerPositions: PlayerPosition[];
+  playerTimelines: PlayerTimeline[];
   hostagesPickUpStart: HostagePickUpStart[];
   hostagesPickedUp: HostagePickedUp[];
-  hostagePositions: HostagePosition[];
-  grenadePositions: GrenadePosition[];
-  infernoPositions: InfernoPosition[];
-  chickenPositions: ChickenPosition[];
+  hostageTimelines: HostageTimeline[];
+  grenadeTimelines: GrenadeTimeline[];
+  infernoTimelines: InfernoTimeline[];
+  chickenTimelines: ChickenTimeline[];
   heGrenadesExplode: HeGrenadeExplode[];
   flashbangsExplode: FlashbangExplode[];
   decoysStart: DecoyStart[];
@@ -124,6 +139,7 @@ type Props = {
   bombExploded: BombExploded | null;
   bombPlanted: BombPlanted | null;
   bombDefused: BombDefused | null;
+  bombDamage: DecodedMapBombDamage | null;
   audio: HTMLAudioElement | null;
   audioBytes: Uint8Array<ArrayBuffer>;
   loadAudioFile: (audioFilePath: string) => Promise<void>;
@@ -136,18 +152,19 @@ export function ViewerProvider({
   round,
   kills,
   shots,
-  playerPositions,
+  playerTimelines,
   hostagesPickUpStart,
   hostagesPickedUp,
-  hostagePositions,
-  grenadePositions,
-  infernoPositions,
-  chickenPositions,
+  hostageTimelines,
+  grenadeTimelines,
+  infernoTimelines,
+  chickenTimelines,
   bombsPlantStart,
   bombsDefuseStart,
   bombExploded,
   bombPlanted,
   bombDefused,
+  bombDamage,
   decoysStart,
   heGrenadesExplode,
   smokesStart,
@@ -178,11 +195,20 @@ export function ViewerProvider({
     const value = window.localStorage.getItem(`${match.game}_${match.mapName}_lower_radar_opacity`);
     return value ? Number.parseFloat(value) : 1;
   });
+  const settings = useSettings().viewer2D;
+  const updateSettings = useUpdateSettings();
   const remainingTickCount = round.endOfficiallyTick - currentTick;
-  const tickrate = match.tickrate > 0 ? match.tickrate : 64;
+  const tickrate = match.tickrate;
   const timeRemaining = (remainingTickCount / tickrate) * 1000;
+  const maxInterpolationTickCount = tickrate; // 1 second
+  const currentPlayersPositions = getPlayersPositionsAtTick(playerTimelines, currentTick, maxInterpolationTickCount);
   const shouldDrawBombs = isDefuseMapFromName(match.mapName);
+  const bombCarrierPositions = useMemo(
+    () => (shouldDrawBombs ? findBombCarrierPositions(playerTimelines) : []),
+    [shouldDrawBombs, playerTimelines],
+  );
   const navigate = useNavigate();
+  const { state: locationState } = useLocation();
   const { audioOffsetSeconds, volume } = viewerState;
 
   const clampAudioTime = (seconds: number): number => {
@@ -267,22 +293,43 @@ export function ViewerProvider({
         unloadAudioFile,
         game: match.game,
         shouldDrawBombs,
-        playerPositions,
+        currentPlayersPositions,
+        bombCarrierPositions,
         heGrenadesExplode,
         smokesStart,
         decoysStart,
         flashbangsExplode,
         hostagesPickUpStart,
         hostagesPickedUp,
-        hostagePositions,
-        grenadePositions,
-        infernoPositions,
-        chickenPositions,
+        hostageTimelines,
+        grenadeTimelines,
+        infernoTimelines,
+        chickenTimelines,
         bombsPlantStart,
         bombsDefuseStart,
         bombExploded,
         bombPlanted,
         bombDefused,
+        bombDamage,
+        bombDamageModel: bombDamage === null ? 'legacy' : 'baked',
+        settings,
+        updateSettings: async (partialSettings: Partial<Viewer2DSettings>) => {
+          await updateSettings({ viewer2D: partialSettings });
+        },
+        resetSettings: async () => {
+          const defaults = defaultSettings.viewer2D;
+          // Bomb damage settings are not displayed on maps without bombs, keep them untouched.
+          const newSettings: Partial<Viewer2DSettings> = shouldDrawBombs
+            ? defaults
+            : {
+                showPlayerNames: defaults.showPlayerNames,
+                showChickens: defaults.showChickens,
+                showDeaths: defaults.showDeaths,
+                showShots: defaults.showShots,
+                showKillsFeed: defaults.showKillsFeed,
+              };
+          await updateSettings({ viewer2D: newSettings });
+        },
         kills,
         shots,
         round,
@@ -294,7 +341,7 @@ export function ViewerProvider({
         setDrawingSize,
         changeRound: async (roundNumber: number) => {
           audio?.pause();
-          await navigate(buildMatch2dViewerRoundPath(match.checksum, roundNumber));
+          await navigate(buildMatch2dViewerRoundPath(match.checksum, roundNumber), { state: locationState });
         },
         speed: viewerState.speed,
         setSpeed: (speed: number) => {

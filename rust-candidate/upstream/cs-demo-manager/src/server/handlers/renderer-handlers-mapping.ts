@@ -16,6 +16,11 @@ import type {
   Fetch2dViewerDataSuccessPayload,
 } from './renderer-process/match/fetch-2d-viewer-data-handler';
 import { fetch2DViewerDataHandler } from './renderer-process/match/fetch-2d-viewer-data-handler';
+import {
+  fetchMapBombDamageHandler,
+  type FetchMapBombDamagePayload,
+} from './renderer-process/match/fetch-map-bomb-damage-handler';
+import type { MapBombDamage } from 'csdm/common/types/map-bomb-damage';
 import type { UpdateCommentPayload } from './renderer-process/match/update-comment-handler';
 import { updateCommentHandler } from './renderer-process/match/update-comment-handler';
 import type {
@@ -152,6 +157,7 @@ import {
 } from './renderer-process/player/update-player-comment-handler';
 import { isCs2ConnectedToServerHandler } from './renderer-process/counter-strike/is-cs2-connected-to-server-handler';
 import { fetchMigrationsHandler } from './renderer-process/migrations/fetch-migrations-handler';
+import { fetchPostgreSqlVersionHandler } from './renderer-process/database/fetch-postgresql-version-handler';
 import type { Migration } from 'csdm/node/database/migrations/fetch-migrations';
 import type { CounterStrikeErrorPayload, WatchDemoErrorPayload } from 'csdm/server/counter-strike';
 import {
@@ -223,6 +229,8 @@ import { deleteCameraHandler } from './renderer-process/cameras/delete-camera-ha
 import { capturePlayerViewHandler } from './renderer-process/counter-strike/capture-player-view-handler';
 import type { CapturePlayerViewPayload } from 'csdm/node/counter-strike/launcher/capture-player-view';
 import { fetchPlayerHeatmapPointsHandler } from './renderer-process/player/fetch-player-heatmap-points-handler';
+import { fetchPlayerSpraysHandler } from './renderer-process/player/fetch-player-sprays-handler';
+import type { WeaponAverageSpray } from 'csdm/common/spray-control/average-sprays';
 import type { RenownAccount } from 'csdm/common/types/renown-account';
 import { addRenownAccountHandler } from './renderer-process/renown/add-renown-account-handler';
 import { deleteRenownAccountHandler } from './renderer-process/renown/delete-renown-account-handler';
@@ -243,7 +251,9 @@ export interface RendererMessageHandlers {
   [RendererClientMessageName.FetchMatchHeatmapPoints]: Handler<MatchHeatmapFilter, Point[]>;
   [RendererClientMessageName.FetchTeamHeatmapPoints]: Handler<TeamHeatmapFilter, Point[]>;
   [RendererClientMessageName.FetchPlayerHeatmapPoints]: Handler<PlayerHeatmapFilter, Point[]>;
+  [RendererClientMessageName.FetchPlayerSprays]: Handler<FetchPlayerPayload, WeaponAverageSpray[]>;
   [RendererClientMessageName.Fetch2DViewerData]: Handler<Fetch2dViewerDataPayload, Fetch2dViewerDataSuccessPayload>;
+  [RendererClientMessageName.FetchMapBombDamage]: Handler<FetchMapBombDamagePayload, MapBombDamage | null>;
   [RendererClientMessageName.UpdateComment]: Handler<UpdateCommentPayload>;
   [RendererClientMessageName.UpdatePlayerComment]: Handler<UpdatePlayerCommentPayload>;
   [RendererClientMessageName.UpdateRoundComment]: Handler<UpdateRoundCommentPayload>;
@@ -346,6 +356,7 @@ export interface RendererMessageHandlers {
   [RendererClientMessageName.SearchPlayers]: Handler<PlayersFilter, PlayerResult[]>;
   [RendererClientMessageName.SearchMaps]: Handler<MapNamesFilter, string[]>;
   [RendererClientMessageName.FetchLastMigrations]: Handler<void, Migration[]>;
+  [RendererClientMessageName.FetchPostgreSqlVersion]: Handler<void, string>;
   [RendererClientMessageName.ImportDataFromV2Backup]: Handler<ImportV2BackupOptions, ImportV2BackupResult>;
   [RendererClientMessageName.FetchLast5EPlayMatches]: Handler<string, FiveEPlayMatch[]>;
   [RendererClientMessageName.Add5EPlayAccount]: Handler<string, FiveEPlayAccount>;
@@ -372,7 +383,9 @@ export const rendererHandlers: RendererMessageHandlers = {
   [RendererClientMessageName.FetchMatchHeatmapPoints]: fetchMatchHeatmapPointsHandler,
   [RendererClientMessageName.FetchTeamHeatmapPoints]: fetchTeamHeatmapPointsHandler,
   [RendererClientMessageName.FetchPlayerHeatmapPoints]: fetchPlayerHeatmapPointsHandler,
+  [RendererClientMessageName.FetchPlayerSprays]: fetchPlayerSpraysHandler,
   [RendererClientMessageName.Fetch2DViewerData]: fetch2DViewerDataHandler,
+  [RendererClientMessageName.FetchMapBombDamage]: fetchMapBombDamageHandler,
   [RendererClientMessageName.UpdateComment]: updateCommentHandler,
   [RendererClientMessageName.UpdatePlayerComment]: updatePlayerCommentHandler,
   [RendererClientMessageName.UpdateRoundComment]: updateRoundCommentHandler,
@@ -459,6 +472,7 @@ export const rendererHandlers: RendererMessageHandlers = {
   [RendererClientMessageName.SearchPlayers]: searchPlayersHandler,
   [RendererClientMessageName.SearchMaps]: searchMapNamesHandler,
   [RendererClientMessageName.FetchLastMigrations]: fetchMigrationsHandler,
+  [RendererClientMessageName.FetchPostgreSqlVersion]: fetchPostgreSqlVersionHandler,
   [RendererClientMessageName.ImportDataFromV2Backup]: importDataFromV2BackupHandler,
   [RendererClientMessageName.FetchLast5EPlayMatches]: fetchLast5EPlayMatchesHandler,
   [RendererClientMessageName.Add5EPlayAccount]: add5EPlayAccountHandler,

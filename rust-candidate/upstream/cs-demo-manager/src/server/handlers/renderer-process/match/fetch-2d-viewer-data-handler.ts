@@ -1,17 +1,17 @@
 import { fetchShots } from 'csdm/node/database/shots/fetch-shots';
-import { fetchGrenadePositions } from 'csdm/node/database/grenade-position/fetch-grenade-positions';
+import { fetchGrenadeTimelines } from 'csdm/node/database/grenade-position/fetch-grenade-timelines';
 import type { Round } from 'csdm/common/types/round';
-import type { PlayerPosition } from 'csdm/common/types/player-position';
+import type { PlayerTimeline } from 'csdm/common/types/player-timeline';
 import type { Kill } from 'csdm/common/types/kill';
 import { fetchRound } from 'csdm/node/database/rounds/fetch-round';
-import { fetchInfernoPositions } from 'csdm/node/database/inferno-position/fetch-inferno-positions';
-import type { InfernoPosition } from 'csdm/common/types/inferno-position';
-import { fetchPlayersPositions } from 'csdm/node/database/player-position/fetch-players-positions';
-import type { HostagePosition } from 'csdm/common/types/hostage-position';
-import { fetchHostagePositions } from 'csdm/node/database/hostage-position/fetch-hostage-positions';
+import { fetchInfernoTimelines } from 'csdm/node/database/inferno-position/fetch-inferno-timelines';
+import type { InfernoTimeline } from 'csdm/common/types/inferno-timeline';
+import { fetchPlayersTimelines } from 'csdm/node/database/player-position/fetch-players-timelines';
+import type { HostageTimeline } from 'csdm/common/types/hostage-timeline';
+import { fetchHostageTimelines } from 'csdm/node/database/hostage-position/fetch-hostage-timelines';
 import type { BombExploded } from 'csdm/common/types/bomb-exploded';
 import { fetchBombExploded } from 'csdm/node/database/bomb-exploded/fetch-bomb-exploded';
-import type { GrenadePosition } from 'csdm/common/types/grenade-position';
+import type { GrenadeTimeline } from 'csdm/common/types/grenade-timeline';
 import type { BombPlanted } from 'csdm/common/types/bomb-planted';
 import { fetchBombPlanted } from 'csdm/node/database/bomb-planted/fetch-bomb-planted';
 import type { BombDefused } from 'csdm/common/types/bomb-defused';
@@ -25,8 +25,8 @@ import type { HostagePickUpStart } from 'csdm/common/types/hostage-pick-up-start
 import { fetchHostagesPickUpStart } from 'csdm/node/database/hostage-pick-up-start/fetch-hostages-pick-up-start';
 import { fetchHostagesPickedUp } from 'csdm/node/database/hostage-picked-up/fetch-hostages-picked-up';
 import type { HostagePickedUp } from 'csdm/common/types/hostage-picked-up';
-import type { ChickenPosition } from 'csdm/common/types/chicken-position';
-import { fetchChickenPositions } from 'csdm/node/database/chicken-position/fetch-chicken-positions';
+import type { ChickenTimeline } from 'csdm/common/types/chicken-timeline';
+import { fetchChickenTimelines } from 'csdm/node/database/chicken-position/fetch-chicken-timelines';
 import { fetchHeGrenadesExplode } from 'csdm/node/database/he-grenade-exploded/fetch-he-grenades-explode';
 import type { HeGrenadeExplode } from 'csdm/common/types/he-grenade-explode';
 import type { DecoyStart } from 'csdm/common/types/decoy-start';
@@ -43,24 +43,25 @@ export type Fetch2dViewerDataPayload = {
   checksum: string;
   roundNumber: number;
   demoFilePath: string;
+  tickrate: number;
 };
 
 export type Fetch2dViewerDataSuccessPayload = {
-  playerPositions: PlayerPosition[];
+  playerTimelines: PlayerTimeline[];
   kills: Kill[];
   round: Round | undefined;
   shots: Shot[];
-  grenadePositions: GrenadePosition[];
-  infernoPositions: InfernoPosition[];
+  grenadeTimelines: GrenadeTimeline[];
+  infernoTimelines: InfernoTimeline[];
   hostagesPickUpStart: HostagePickUpStart[];
   hostagesPickedUp: HostagePickedUp[];
-  hostagePositions: HostagePosition[];
+  hostageTimelines: HostageTimeline[];
   bombExploded: BombExploded | null;
   bombPlanted: BombPlanted | null;
   bombDefused: BombDefused | null;
   bombsDefuseStart: BombDefuseStart[];
   bombsPlantStart: BombPlantStart[];
-  chickenPositions: ChickenPosition[];
+  chickenTimelines: ChickenTimeline[];
   heGrenadesExplode: HeGrenadeExplode[];
   flashbangsExplode: FlashbangExplode[];
   decoysStart: DecoyStart[];
@@ -68,48 +69,53 @@ export type Fetch2dViewerDataSuccessPayload = {
   audioFilePath: string | null;
 };
 
-export async function fetch2DViewerDataHandler({ checksum, roundNumber, demoFilePath }: Fetch2dViewerDataPayload) {
+export async function fetch2DViewerDataHandler({
+  checksum,
+  roundNumber,
+  demoFilePath,
+  tickrate,
+}: Fetch2dViewerDataPayload) {
   try {
     const [
-      playerPositions,
+      playerTimelines,
       round,
       kills,
       shots,
-      grenadePositions,
-      infernoPositions,
+      grenadeTimelines,
+      infernoTimelines,
       hostagesPickUpStart,
       hostagesPickedUp,
-      hostagePositions,
+      hostageTimelines,
       bombExploded,
       bombPlanted,
       bombDefused,
       bombsPlantStart,
       bombsDefuseStart,
-      chickenPositions,
+      chickenTimelines,
       heGrenadesExplode,
       decoysStart,
       smokesStart,
       flashbangsExplode,
       audioFilePath,
     ] = await Promise.all([
-      fetchPlayersPositions(checksum, roundNumber),
+      fetchPlayersTimelines(checksum, roundNumber, tickrate),
       fetchRound(checksum, roundNumber),
       fetchKills(checksum, roundNumber),
       fetchShots({
         checksum,
         roundNumber,
       }),
-      fetchGrenadePositions(checksum, roundNumber),
-      fetchInfernoPositions(checksum, roundNumber),
+      fetchGrenadeTimelines(checksum, roundNumber),
+      fetchInfernoTimelines(checksum, roundNumber),
       fetchHostagesPickUpStart(checksum, roundNumber),
       fetchHostagesPickedUp(checksum, roundNumber),
-      fetchHostagePositions(checksum, roundNumber),
+      fetchHostageTimelines(checksum, roundNumber),
       fetchBombExploded(checksum, roundNumber),
       fetchBombPlanted(checksum, roundNumber),
       fetchBombDefused(checksum, roundNumber),
       fetchBombsPlantStart(checksum, roundNumber),
       fetchBombsDefuseStart(checksum, roundNumber),
-      fetchChickenPositions(checksum, roundNumber),
+      fetchChickenTimelines(checksum, roundNumber),
       fetchHeGrenadesExplode(checksum, roundNumber),
       fetchDecoysStart(checksum, roundNumber),
       fetchSmokesStart(checksum, roundNumber),
@@ -121,13 +127,13 @@ export async function fetch2DViewerDataHandler({ checksum, roundNumber, demoFile
       round,
       kills,
       shots,
-      playerPositions,
-      grenadePositions,
-      infernoPositions,
-      chickenPositions,
+      playerTimelines,
+      grenadeTimelines,
+      infernoTimelines,
+      chickenTimelines,
       hostagesPickUpStart,
       hostagesPickedUp,
-      hostagePositions,
+      hostageTimelines,
       bombsPlantStart,
       bombsDefuseStart,
       decoysStart,

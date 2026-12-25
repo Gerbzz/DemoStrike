@@ -2,7 +2,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const assets = path.resolve(__dirname, '../ported/dist/assets');
+const EXPECTED_UPSTREAM_COMMIT = '5f394d4d628b967ea106fbb08f74108e34aa7c08';
+
+const distDir = path.resolve(__dirname, '../ported/dist');
+const assets = path.join(distDir, 'assets');
 const scripts = fs.readdirSync(assets)
   .filter((name) => name.endsWith('.js'))
   .map((name) => fs.readFileSync(path.join(assets, name), 'utf8'));
@@ -28,4 +31,48 @@ assert.ok(bundle.includes('get_viewer_round') && bundle.includes('get_viewer_fra
   && bundle.includes('Choose local radar PNG'), 'Native absolute-tick 2D viewer was not included');
 assert.ok(!bundle.includes('WS:: connecting to server'), 'Electron WebSocket client remained in the ported bundle');
 assert.ok(styles.includes('.gap-x-8'), 'Original UI spacing classes were not generated');
-console.log('PASS: ported original renderer contains the Tauri adapter and no Electron WebSocket startup');
+
+// Trap T-43: verify every ported module swap in vite.config.mjs matched and was
+// loaded during the build, and every csdm/* target still exists upstream.
+const swapManifestPath = path.join(distDir, 'swap-manifest.json');
+assert.ok(fs.existsSync(swapManifestPath), 'Missing ported/dist/swap-manifest.json (Trap T-43 swap verification)');
+const manifest = JSON.parse(fs.readFileSync(swapManifestPath, 'utf8'));
+assert.equal(
+  manifest.upstreamCommit,
+  EXPECTED_UPSTREAM_COMMIT,
+  `Unexpected upstreamCommit in swap-manifest.json: ${manifest.upstreamCommit}`,
+);
+assert.ok(Array.isArray(manifest.swaps) && manifest.swaps.length > 0, 'swap-manifest.json has no swaps');
+assert.deepEqual(manifest.unused, [], `Unused or unloaded swaps found (Trap T-43): ${JSON.stringify(manifest.unused)}`);
+
+const viteConfigSrc = fs.readFileSync(path.resolve(__dirname, '../ported/vite.config.mjs'), 'utf8');
+const blockMatch = viteConfigSrc.match(/const swapAliases = \[([\s\S]*?)\];/);
+assert.ok(blockMatch, 'Could not locate swapAliases array in ported/vite.config.mjs');
+const configuredFinds = [...blockMatch[1].matchAll(/find:\s*'([^']+)'/g)].map((m) => m[1]);
+assert.ok(configuredFinds.length > 0, 'No swap aliases parsed from ported/vite.config.mjs');
+const manifestByFind = new Map(manifest.swaps.map((s) => [s.find, s]));
+assert.equal(
+  manifest.swaps.length,
+  configuredFinds.length,
+  `swap-manifest.json count (${manifest.swaps.length}) differs from vite.config.mjs (${configuredFinds.length})`,
+);
+
+const upstreamSrc = path.resolve(__dirname, '../upstream/cs-demo-manager/src');
+for (const find of configuredFinds) {
+  const entry = manifestByFind.get(find);
+  assert.ok(entry, `Swap missing from manifest: ${find}`);
+  assert.ok(entry.hits > 0, `Unused swap alias (Trap T-43): ${find}`);
+  assert.ok(entry.replacementExists, `Swap replacement file missing: ${find} -> ${entry.replacement}`);
+  assert.ok(entry.loaded, `Swap replacement was never loaded into the build graph: ${find} -> ${entry.replacement}`);
+  if (find.startsWith('csdm/')) {
+    const rel = find.slice('csdm/'.length);
+    const existsUpstream = ['.ts', '.tsx', '.js', '.jsx', '.css'].some((ext) =>
+      fs.existsSync(path.join(upstreamSrc, rel + ext)),
+    );
+    assert.ok(existsUpstream, `Swapped upstream module no longer exists at ${EXPECTED_UPSTREAM_COMMIT}: ${find}`);
+  }
+}
+
+console.log(
+  `PASS: ported original renderer contains the Tauri adapter, no Electron WebSocket startup, and ${manifest.swaps.length}/${configuredFinds.length} module swaps matched & loaded`,
+);

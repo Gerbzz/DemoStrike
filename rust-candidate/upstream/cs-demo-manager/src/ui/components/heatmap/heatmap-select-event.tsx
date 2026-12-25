@@ -25,6 +25,10 @@ export function HeatmapSelectEvent({ event, onChange }: Props) {
       context: 'Heatmap event',
       message: 'Shots',
     }),
+    [HeatmapEvent.Positions]: t({
+      context: 'Heatmap event',
+      message: 'Positions',
+    }),
     [HeatmapEvent.HeGrenade]: t({
       context: 'Heatmap event',
       message: 'HE',

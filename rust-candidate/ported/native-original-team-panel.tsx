@@ -12,10 +12,10 @@ type Props = { teamNumber: TeamNumber; teamName: string; teamScore: number };
 // native v10 stream does not record. Keep the original canvas and navigation,
 // but show only observed side, alive state and health here.
 export function TeamPanel({ teamNumber, teamName, teamScore }: Props) {
-  const { playerPositions, currentTick, focusedPlayerId, updateFocusedPlayerId } = useViewerContext();
+  const { currentPlayersPositions, focusedPlayerId, updateFocusedPlayerId } = useViewerContext();
   const match = useSourceMatch();
   const sideKnown = teamNumber === TeamNumber.CT || teamNumber === TeamNumber.T;
-  const players = sideKnown ? playerPositions.filter((player) => player.tick === currentTick && player.side === teamNumber) : [];
+  const players = sideKnown ? currentPlayersPositions.filter((player) => player.side === teamNumber) : [];
   return <section className="rounded-4 border border-gray-300 bg-gray-50/95" aria-label={teamName}>
     <div className="flex items-center justify-between border-b border-gray-300 px-8 py-4"
       style={{ borderBottomColor: sideKnown ? getTeamColor(teamNumber) : undefined }}>

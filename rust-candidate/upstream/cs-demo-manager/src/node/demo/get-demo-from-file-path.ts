@@ -9,6 +9,7 @@ import { DemoNotFound } from 'csdm/node/counter-strike/launcher/errors/demo-not-
 import { getDemoInfoFilePath } from 'csdm/node/demo/get-demo-info-file-path';
 import { getValveMatchFromMatchInfoProtobufMesssage } from 'csdm/node/valve-match/get-valve-match-from-match-info-protobuf-message';
 import { unixTimestampToDate } from 'csdm/common/date/unix-timestamp-to-date';
+import { windowsToUnixPathSeparator } from 'csdm/node/filesystem/windows-to-unix-path-separator';
 
 function getDemoType(header: DemoHeader): DemoType {
   const serverName = header.serverName.toLowerCase();
@@ -91,6 +92,10 @@ function getDemoSource(demoHeader: DemoHeader, demoName: string): DemoSource {
     return DemoSource.PerfectWorld;
   }
 
+  if (serverName.includes('xplay')) {
+    return DemoSource.Xplay;
+  }
+
   const fiveEPlayRegex = /^g\d+-(.*)[a-zA-Z0-9_]*$/;
   if (fiveEPlayRegex.exec(fileName) !== null) {
     return DemoSource.FiveEPlay;
@@ -114,7 +119,7 @@ function getDemoSource(demoHeader: DemoHeader, demoName: string): DemoSource {
   return DemoSource.Unknown;
 }
 
-function getDemoMapNameFromHeader(demoHeader: DemoHeader): string {
+export function getDemoMapNameFromHeader(demoHeader: DemoHeader): string {
   // Remove potential "_scrimmagemap" suffix.
   // Noticed with a de_mirage demo, it could be related to the fact that de_mirage has been moved from competitive maps
   // to unranked maps (called "scrimmage" maps back in 2019). It may be the case with others maps too.
@@ -200,7 +205,10 @@ async function buildDemoFromFilePath(filePath: string): Promise<Demo> {
 
   const demo: Demo = {
     checksum,
-    filePath,
+    // Demos are identified by their path in the renderer and in the demo_paths table. Paths come from different
+    // sources (folder scan through a glob that returns unix separators, downloads, CLI arguments...) so they are
+    // normalized to a single format here to prevent the same file from being seen as two different demos.
+    filePath: windowsToUnixPathSeparator(filePath),
     game,
     name,
     source,
