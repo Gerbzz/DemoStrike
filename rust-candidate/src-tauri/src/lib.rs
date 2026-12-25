@@ -1,4 +1,5 @@
 pub mod capture_provider;
+pub mod capture_queue;
 pub mod csdm;
 pub mod edit_handoff;
 pub mod import;
@@ -55,6 +56,10 @@ pub fn run() {
             );
             queue.start();
             app.manage(queue);
+            let capture_queue =
+                capture_queue::CaptureQueueState::new(&directory).map_err(std::io::Error::other)?;
+            let _ = capture_queue.recover_on_startup();
+            app.manage(capture_queue);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -77,7 +82,17 @@ pub fn run() {
             csdm::csdm_window_action,
             csdm::csdm_choose_library,
             csdm::csdm_list_demo_files,
-            csdm::csdm_choose_demo_folder
+            csdm::csdm_choose_demo_folder,
+            capture_queue::csdm_enqueue_capture_batch,
+            capture_queue::csdm_list_capture_jobs,
+            capture_queue::csdm_get_capture_job,
+            capture_queue::csdm_pause_capture_job,
+            capture_queue::csdm_resume_capture_job,
+            capture_queue::csdm_cancel_capture_job,
+            capture_queue::csdm_recover_capture_queue,
+            capture_queue::csdm_upgrade_legacy_demo,
+            capture_queue::csdm_diagnose_controlled_folder_access,
+            capture_queue::csdm_fallback_capability_notice
         ])
         .run(tauri::generate_context!())
         .expect("DemoStrike candidate failed to start");

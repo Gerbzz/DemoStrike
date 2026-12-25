@@ -150,8 +150,9 @@ fn validate_runtime_identity_log(path: &Path, request_hash: &str,
     }
     let raw = std::fs::read(&log.raw_console_log)
         .map_err(|e| format!("cannot read raw runtime console log: {e}"))?;
-    if raw.len() > 16 * 1024 * 1024
-        || format!("{:x}", Sha256::digest(&raw)) != log.raw_console_log_sha256 {
+    if raw.len() > crate::capture_qc::MAX_BATCH_CONSOLE_LOG_BYTES as usize
+        || format!("{:x}", Sha256::digest(&raw)) != log.raw_console_log_sha256
+    {
         return Err(format!("{} raw runtime console log is unbound or oversized", take.camera_role));
     }
     let console = String::from_utf8(raw).map_err(|_| "runtime console is not UTF-8")?;
@@ -317,8 +318,8 @@ pub fn author_runtime_identity_logs_with_cancel(manifest_path: &Path,
     }
     let raw = std::fs::read(&manifest.runtime_console_path)
         .map_err(|e| format!("recorded pilot console: {e}"))?;
-    if raw.is_empty() || raw.len() > 16 * 1024 * 1024 {
-        return Err("recorded pilot console is empty or exceeds 16 MiB".into());
+    if raw.is_empty() || raw.len() > crate::capture_qc::MAX_BATCH_CONSOLE_LOG_BYTES as usize {
+        return Err("recorded pilot console is empty or exceeds 256 MiB".into());
     }
     let console = String::from_utf8(raw.clone())
         .map_err(|_| "recorded pilot console is not UTF-8")?;

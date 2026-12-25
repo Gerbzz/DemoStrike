@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 pub enum ProviderId {
     HlaeExisting,
     RustCandidate,
+    HlaeBatch,
+    Cs2GdigrabFallback,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -46,6 +48,7 @@ pub enum PlanError {
     InsufficientPreRoll,
     MissingCameraIdentity,
     InvalidCameraPosition,
+    UnsupportedFallbackCamera,
 }
 
 impl CaptureRequest {
@@ -106,6 +109,34 @@ pub trait CaptureProvider {
     fn capabilities(&self) -> ProviderCapabilities;
     fn validate_plan(&self, request: &CaptureRequest) -> Result<(), PlanError> {
         request.validate()
+    }
+}
+
+/// Opt-in fallback capture provider (`Cs2GdigrabFallback`, ADR-3 / Wave 5B).
+/// Explicit capability label: single `player_pov` only (no projectile or third-person camera).
+pub struct Cs2GdigrabFallbackProvider;
+
+impl CaptureProvider for Cs2GdigrabFallbackProvider {
+    fn id(&self) -> ProviderId {
+        ProviderId::Cs2GdigrabFallback
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            player_pov: true,
+            projectile_camera: false,
+            third_person_camera: false,
+            audio: true,
+            offline_tick_seek: true,
+        }
+    }
+
+    fn validate_plan(&self, request: &CaptureRequest) -> Result<(), PlanError> {
+        request.validate()?;
+        if !matches!(request.camera, Camera::PlayerPov { .. }) {
+            return Err(PlanError::UnsupportedFallbackCamera);
+        }
+        Ok(())
     }
 }
 
@@ -232,6 +263,28 @@ mod tests {
         assert_eq!(
             compile_tick_plan(&early, 96),
             Err(PlanError::InsufficientPreRoll)
+        );
+    }
+
+    #[test]
+    fn fallback_provider_is_explicitly_single_pov_only() {
+        let provider = Cs2GdigrabFallbackProvider;
+        assert_eq!(provider.id(), ProviderId::Cs2GdigrabFallback);
+        let caps = provider.capabilities();
+        assert!(caps.player_pov);
+        assert!(!caps.projectile_camera);
+        assert!(!caps.third_person_camera);
+
+        let mut pov = request();
+        pov.camera = Camera::PlayerPov {
+            steam_id: "76561198000000001".into(),
+        };
+        assert_eq!(provider.validate_plan(&pov), Ok(()));
+
+        let proj = request();
+        assert_eq!(
+            provider.validate_plan(&proj),
+            Err(PlanError::UnsupportedFallbackCamera)
         );
     }
 }
