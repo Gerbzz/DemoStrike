@@ -161,9 +161,9 @@ impl Canvas {
         let half = (width * 0.5).max(0.5);
         let pad = half + 1.5;
         let min_x = (x0.min(x1) - pad).floor().max(0.0) as i32;
-        let max_x = (x0.max(x1) + pad).ceil().min((self.width as i32) - 1) as i32;
+        let max_x = (x0.max(x1) + pad).ceil().min((self.width.saturating_sub(1)) as f32) as i32;
         let min_y = (y0.min(y1) - pad).floor().max(0.0) as i32;
-        let max_y = (y0.max(y1) + pad).ceil().min((self.height as i32) - 1) as i32;
+        let max_y = (y0.max(y1) + pad).ceil().min((self.height.saturating_sub(1)) as f32) as i32;
 
         for py in min_y..=max_y {
             for px in min_x..=max_x {
@@ -200,9 +200,9 @@ impl Canvas {
             max_y = max_y.max(y);
         }
         let x0 = (min_x - pad).floor().max(0.0) as i32;
-        let x1 = (max_x + pad).ceil().min((self.width as i32) - 1) as i32;
+        let x1 = (max_x + pad).ceil().min((self.width.saturating_sub(1)) as f32) as i32;
         let y0 = (min_y - pad).floor().max(0.0) as i32;
-        let y1 = (max_y + pad).ceil().min((self.height as i32) - 1) as i32;
+        let y1 = (max_y + pad).ceil().min((self.height.saturating_sub(1)) as f32) as i32;
 
         for py in y0..=y1 {
             let cy = py as f32 + 0.5;
@@ -227,9 +227,9 @@ impl Canvas {
         let r = radius.max(0.5);
         let pad = r + 1.5;
         let min_x = (cx - pad).floor().max(0.0) as i32;
-        let max_x = (cx + pad).ceil().min((self.width as i32) - 1) as i32;
+        let max_x = (cx + pad).ceil().min((self.width.saturating_sub(1)) as f32) as i32;
         let min_y = (cy - pad).floor().max(0.0) as i32;
-        let max_y = (cy + pad).ceil().min((self.height as i32) - 1) as i32;
+        let max_y = (cy + pad).ceil().min((self.height.saturating_sub(1)) as f32) as i32;
 
         for py in min_y..=max_y {
             let dy = py as f32 + 0.5 - cy;
@@ -257,9 +257,9 @@ impl Canvas {
         let half = (stroke_width * 0.5).max(0.5);
         let pad = r + half + 1.5;
         let min_x = (cx - pad).floor().max(0.0) as i32;
-        let max_x = (cx + pad).ceil().min((self.width as i32) - 1) as i32;
+        let max_x = (cx + pad).ceil().min((self.width.saturating_sub(1)) as f32) as i32;
         let min_y = (cy - pad).floor().max(0.0) as i32;
-        let max_y = (cy + pad).ceil().min((self.height as i32) - 1) as i32;
+        let max_y = (cy + pad).ceil().min((self.height.saturating_sub(1)) as f32) as i32;
 
         for py in min_y..=max_y {
             let dy = py as f32 + 0.5 - cy;
@@ -278,9 +278,9 @@ impl Canvas {
         let r = radius.max(0.5);
         let pad = r + 1.5;
         let min_x = (cx - pad).floor().max(0.0) as i32;
-        let max_x = (cx + pad).ceil().min((self.width as i32) - 1) as i32;
+        let max_x = (cx + pad).ceil().min((self.width.saturating_sub(1)) as f32) as i32;
         let min_y = (cy - pad).floor().max(0.0) as i32;
-        let max_y = (cy + pad).ceil().min((self.height as i32) - 1) as i32;
+        let max_y = (cy + pad).ceil().min((self.height.saturating_sub(1)) as f32) as i32;
 
         for py in min_y..=max_y {
             let dy = (py as f32 + 0.5 - cy).abs();
