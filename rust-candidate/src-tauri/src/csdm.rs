@@ -5239,14 +5239,26 @@ fn build_full_csdm_match(conn: &Connection, row: &RawMatchRow) -> Result<CsdmMat
             Option<f64>,
         ),
     > = HashMap::new();
+    let mut ttd_ttk_by_steam: HashMap<String, (Option<f64>, Option<f64>)> = HashMap::new();
     if table_exists(conn, "player_match_stats")? {
-        let mut stmt = conn
-            .prepare(
-                "SELECT steamid, kills, deaths, assists, adr, kast, hs_pct,
-                        opening_kills, opening_deaths, trade_kills, rating_value
-                 FROM player_match_stats WHERE match_id = ?1",
-            )
-            .map_err(|e| e.to_string())?;
+        let pms_cols = table_columns(conn, "player_match_stats")?;
+        let ttd_expr = if pms_cols.contains("time_to_damage_ms") {
+            "time_to_damage_ms"
+        } else {
+            "NULL"
+        };
+        let ttk_expr = if pms_cols.contains("time_to_kill_ms") {
+            "time_to_kill_ms"
+        } else {
+            "NULL"
+        };
+        let sql = format!(
+            "SELECT steamid, kills, deaths, assists, adr, kast, hs_pct,
+                    opening_kills, opening_deaths, trade_kills, rating_value,
+                    {ttd_expr}, {ttk_expr}
+             FROM player_match_stats WHERE match_id = ?1"
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([row.id], |r| {
                 Ok((
@@ -5263,12 +5275,14 @@ fn build_full_csdm_match(conn: &Connection, row: &RawMatchRow) -> Result<CsdmMat
                         r.get(9)?,
                         r.get(10)?,
                     ),
+                    (r.get::<_, Option<f64>>(11)?, r.get::<_, Option<f64>>(12)?),
                 ))
             })
             .map_err(|e| e.to_string())?;
         for item in rows {
-            let (sid, tup) = item.map_err(|e| e.to_string())?;
-            pms_by_steam.insert(sid, tup);
+            let (sid, tup, timing) = item.map_err(|e| e.to_string())?;
+            pms_by_steam.insert(sid.clone(), tup);
+            ttd_ttk_by_steam.insert(sid, timing);
         }
     }
 
@@ -5393,6 +5407,17 @@ fn build_full_csdm_match(conn: &Connection, row: &RawMatchRow) -> Result<CsdmMat
         } else {
             p_kills as f64
         };
+
+        let (average_time_to_damage, average_time_to_kill) = ttd_ttk_by_steam
+            .get(&sid)
+            .copied()
+            .unwrap_or((None, None));
+        let average_time_to_damage = average_time_to_damage
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .map(round1);
+        let average_time_to_kill = average_time_to_kill
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .map(round1);
 
         match_players.push(CsdmMatchPlayer {
             steam_id: sid.clone(),
