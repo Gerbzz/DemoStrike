@@ -209,7 +209,7 @@ fn de_opt_i64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i64>,
     })
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum PlayersField {
     Map(HashMap<String, CsdaPlayer>),
@@ -682,7 +682,7 @@ pub fn map_csda_json_to_raw_demo(bytes: &[u8]) -> Result<RawDemo, String> {
                 side: side.clone(),
             });
         }
-        if let (Some(ref atk), Some(ref side)) = (&d.attacker_steam_id, &attacker_team) {
+        if let (Some(atk), Some(side)) = (&d.attacker_steam_id, &attacker_team) {
             round_sides.push(RawRoundSide {
                 round: d.round_number,
                 steamid: atk.clone(),
@@ -738,7 +738,7 @@ pub fn map_csda_json_to_raw_demo(bytes: &[u8]) -> Result<RawDemo, String> {
                 side: side.clone(),
             });
         }
-        if let (Some(ref atk), Some(ref side)) = (&k.killer_steam_id, &killer_team) {
+        if let (Some(atk), Some(side)) = (&k.killer_steam_id, &killer_team) {
             round_sides.push(RawRoundSide {
                 round: k.round_number,
                 steamid: atk.clone(),

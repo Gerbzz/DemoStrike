@@ -470,6 +470,7 @@ mod tests {
                     blind_enemy_duration: 0.0,
                     blind_team_duration: 0.0,
                     enemies_blinded: 0,
+                    enemies_flashed_facing: None,
                     teammates_blinded: 0,
                     damage_enemy: 0,
                     damage_team: 0,
@@ -511,6 +512,10 @@ mod tests {
                 end_reason: None,
                 team_a_side: None,
                 team_b_side: None,
+                team_a_score: None,
+                team_b_score: None,
+                team_a_economy_type: None,
+                team_b_economy_type: None,
                 ct_equip_value: None,
                 t_equip_value: None,
             }],
@@ -527,6 +532,9 @@ mod tests {
             bomb_event_stream_available: false,
             viewer_positions: Vec::new(),
             viewer_trajectories: Vec::new(),
+            shots: Vec::new(),
+            grenade_buys: Vec::new(),
+            player_match_stats: Vec::new(),
             bomb_events: Vec::new(),
         };
 
