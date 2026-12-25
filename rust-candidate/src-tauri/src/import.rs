@@ -4,7 +4,9 @@
 use demostrike::demo_import::{DemoFactsParser, ImportControl};
 use demostrike::native_grenade_parser::NativeGrenadeParser;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(test, feature = "synthetic-import-smoke"))]
+use std::path::PathBuf;
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 

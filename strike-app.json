@@ -1,0 +1,16 @@
+{
+  "id": "demostrike",
+  "name": "DemoStrike",
+  "repo": "Gerbzz/DemoStrike",
+  "category": "CS2 Demo Review, Utility Analytics & HLAE Capture",
+  "lane": "bucket_a",
+  "upstream": "https://github.com/akiver/cs-demo-manager",
+  "upstream_commit": "5f394d4d628b967ea106fbb08f74108e34aa7c08",
+  "stack": "tauri-2-react-rust-sqlite-hlae",
+  "binary_name": "DemoStrike.exe",
+  "cli_binary_name": "demostrike-cli.exe",
+  "portable_zip_pattern": "DemoStrike-windows-x64.zip",
+  "appdata_dir": "%APPDATA%\\com.demostrike.app",
+  "ui_theme": "pwds-dark-studio",
+  "release_workflow": ".github/workflows/release-windows.yml"
+}

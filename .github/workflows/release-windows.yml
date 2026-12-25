@@ -1,0 +1,182 @@
+name: Release Windows x64
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version override (optional; defaults to Cargo.toml version)"
+        required: false
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Configure git line endings
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Setup Node.js & pnpm
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Enable Corepack pnpm
+        shell: pwsh
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.28.2 --activate
+
+      - name: Resolve release metadata
+        id: meta
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = Get-Content -Raw strike-app.json | ConvertFrom-Json
+          if ($manifest.id -ne 'demostrike') { throw "Unexpected strike-app.json id: $($manifest.id)" }
+          $cargoToml = Get-Content -Raw rust-candidate/src-tauri/Cargo.toml
+          if ($cargoToml -notmatch '(?m)^version\s*=\s*"([^"]+)"') { throw "Unable to read Cargo.toml version" }
+          $cargoVer = $Matches[1]
+          $ver = if ($env:INPUT_VERSION) { $env:INPUT_VERSION.TrimStart('v') } elseif ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { $cargoVer }
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "v$ver" }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Build ported CSDM frontend bundle & enforce Trap T-43 swap gate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Push-Location rust-candidate/upstream/cs-demo-manager
+          pnpm install --frozen-lockfile --ignore-scripts
+          .\node_modules\.bin\vp.cmd build --config ..\..\ported\vite.config.mjs
+          node ..\..\tests\check-ported-bundle.cjs
+          Pop-Location
+          node rust-candidate/tests/settings-merge.test.mjs
+
+      - name: Run DemoStrike Rust tests & scheduler parity
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo test --locked --lib -- --test-threads=1
+          cargo test --locked --test cli --test handoff -- --test-threads=1
+          cargo test --locked --manifest-path crates/hlae_scheduler/Cargo.toml
+
+      - name: Build Windows x64 release binaries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --locked --release --target x86_64-pc-windows-msvc --bin demostrike-cli
+          cargo build --locked --release --target x86_64-pc-windows-msvc --manifest-path rust-candidate/src-tauri/Cargo.toml
+
+      - name: Stage portable ZIP & build-manifest.json
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $PWD "dist/stage"
+          $dist = Join-Path $PWD "dist"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+
+          $guiSrc = "rust-candidate/src-tauri/target/x86_64-pc-windows-msvc/release/demostrike-rust-candidate.exe"
+          $cliSrc = "target/x86_64-pc-windows-msvc/release/demostrike-cli.exe"
+          if (-not (Test-Path $guiSrc)) { throw "Missing GUI binary: $guiSrc" }
+          if (-not (Test-Path $cliSrc)) { throw "Missing CLI binary: $cliSrc" }
+
+          Copy-Item $guiSrc (Join-Path $stage "DemoStrike.exe") -Force
+          Copy-Item $cliSrc (Join-Path $stage "demostrike-cli.exe") -Force
+          Copy-Item "strike-app.json" (Join-Path $stage "strike-app.json") -Force
+          Copy-Item "PROJECT.md" (Join-Path $stage "PROJECT.md") -Force
+          if (Test-Path "README.md") { Copy-Item "README.md" (Join-Path $stage "README.md") -Force }
+          if (Test-Path "LICENSE") { Copy-Item "LICENSE" (Join-Path $stage "LICENSE") -Force }
+
+          & (Join-Path $stage "demostrike-cli.exe") --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "demostrike-cli.exe --help failed" }
+
+          $guiHash = (Get-FileHash (Join-Path $stage "DemoStrike.exe") -Algorithm SHA256).Hash.ToLowerInvariant()
+          $cliHash = (Get-FileHash (Join-Path $stage "demostrike-cli.exe") -Algorithm SHA256).Hash.ToLowerInvariant()
+
+          $manifestObj = [ordered]@{
+            version              = 1
+            appVersion           = $env:RELEASE_VERSION
+            tag                  = $env:RELEASE_TAG
+            commit               = $env:GITHUB_SHA
+            target               = "x86_64-pc-windows-msvc"
+            binary_name          = "DemoStrike.exe"
+            cli_binary_name      = "demostrike-cli.exe"
+            portableZip          = "DemoStrike-windows-x64.zip"
+            builtAt              = (Get-Date).ToUniversalTime().ToString("o")
+            binaries             = [ordered]@{
+              "DemoStrike.exe"     = [ordered]@{ sha256 = $guiHash; bytes = (Get-Item (Join-Path $stage "DemoStrike.exe")).Length }
+              "demostrike-cli.exe" = [ordered]@{ sha256 = $cliHash; bytes = (Get-Item (Join-Path $stage "demostrike-cli.exe")).Length }
+            }
+          }
+          $manifestJson = $manifestObj | ConvertTo-Json -Depth 6
+          [System.IO.File]::WriteAllText((Join-Path $stage "build-manifest.json"), $manifestJson, (New-Object System.Text.UTF8Encoding($false)))
+
+          $zipPath = Join-Path $dist "DemoStrike-windows-x64.zip"
+          if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zipPath -CompressionLevel Optimal
+          $zipHash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+
+          $manifestObj["archive_sha256"] = $zipHash
+          $manifestObj["archive_bytes"] = (Get-Item $zipPath).Length
+          $outerJson = $manifestObj | ConvertTo-Json -Depth 6
+          [System.IO.File]::WriteAllText((Join-Path $dist "build-manifest.json"), $outerJson, (New-Object System.Text.UTF8Encoding($false)))
+          "$zipHash  DemoStrike-windows-x64.zip" | Set-Content -Path (Join-Path $dist "SHA256SUMS.txt") -Encoding ascii
+
+      - name: Upload Windows release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DemoStrike-windows-x64
+          path: |
+            dist/DemoStrike-windows-x64.zip
+            dist/build-manifest.json
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  publish-release:
+    needs: build-windows
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: DemoStrike-windows-x64
+          path: dist
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/DemoStrike-windows-x64.zip
+            dist/build-manifest.json
+            dist/SHA256SUMS.txt
