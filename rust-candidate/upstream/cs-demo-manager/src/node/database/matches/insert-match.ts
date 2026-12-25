@@ -35,6 +35,7 @@ import {
 } from './match-insertion';
 import { copyCsvIntoTable } from 'csdm/node/database/copy-csv-into-table';
 import { insertMatchPositions } from './insert-match-positions';
+import type { PlayerPositionSampleTable } from '../player-position-samples/player-position-sample-table';
 import { InsertRoundsError } from './errors/insert-rounds-error';
 import { DuplicatedMatchChecksum } from './errors/duplicated-match-checksum';
 import { db } from '../database';
@@ -48,7 +49,6 @@ async function insertShots({ outputFolderPath, demoName }: InsertOptions) {
     csvFilePath,
     tableName: 'shots',
     columns: [
-      'frame',
       'tick',
       'round_number',
       'weapon_name',
@@ -68,6 +68,7 @@ async function insertShots({ outputFolderPath, demoName }: InsertOptions) {
       'player_velocity_y',
       'player_velocity_z',
       'recoil_index',
+      'fire_mode',
       'aim_punch_angle_x',
       'aim_punch_angle_y',
       'view_punch_angle_x',
@@ -94,7 +95,6 @@ async function insertBombsPlantedFromCsv({ outputFolderPath, demoName }: InsertO
     tableName: 'bombs_planted',
     csvFilePath,
     columns: [
-      'frame',
       'tick',
       'round_number',
       'site',
@@ -116,7 +116,6 @@ async function insertBombsDefuseStartFromCsv({ outputFolderPath, demoName }: Ins
     tableName: 'bombs_defuse_start',
     csvFilePath,
     columns: [
-      'frame',
       'tick',
       'round_number',
       'defuser_steam_id',
@@ -137,7 +136,6 @@ async function insertBombsDefusedFromCsv({ outputFolderPath, demoName }: InsertO
     tableName: 'bombs_defused',
     csvFilePath,
     columns: [
-      'frame',
       'tick',
       'round_number',
       'site',
@@ -161,7 +159,6 @@ async function insertBombsExplodedFromCsv({ outputFolderPath, demoName }: Insert
     tableName: 'bombs_exploded',
     csvFilePath,
     columns: [
-      'frame',
       'tick',
       'round_number',
       'site',
@@ -183,7 +180,6 @@ async function insertBombsPlantStartFromCsv({ outputFolderPath, demoName }: Inse
     tableName: 'bombs_plant_start',
     csvFilePath,
     columns: [
-      'frame',
       'tick',
       'round_number',
       'site',
@@ -246,6 +242,8 @@ async function insertPlayers({ outputFolderPath, demoName }: InsertOptions) {
       'crosshair_share_code',
       'color',
       'inspect_weapon_count',
+      'average_time_to_damage',
+      'average_time_to_kill',
       'match_checksum',
     ],
   });
@@ -261,13 +259,9 @@ async function insertRounds({ outputFolderPath, demoName }: InsertOptions) {
       columns: [
         'number',
         'start_tick',
-        'start_frame',
         'freeze_time_end_tick',
-        'freeze_time_end_frame',
         'end_tick',
-        'end_frame',
         'end_officially_tick',
-        'end_officially_frame',
         'team_a_name',
         'team_b_name',
         'team_a_score',
@@ -302,7 +296,6 @@ async function insertDamages({ outputFolderPath, demoName }: InsertOptions) {
     tableName: 'damages',
     csvFilePath,
     columns: [
-      'frame',
       'tick',
       'round_number',
       'health_damage',
@@ -323,6 +316,7 @@ async function insertDamages({ outputFolderPath, demoName }: InsertOptions) {
       'weapon_type',
       'hitgroup',
       'weapon_unique_id',
+      'time_to_damage',
       'match_checksum',
     ],
   });
@@ -355,7 +349,6 @@ async function insertPlayersBuy({ outputFolderPath, demoName }: InsertOptions) {
     tableName: 'player_buys',
     csvFilePath,
     columns: [
-      'frame',
       'tick',
       'round_number',
       'player_steam_id',
@@ -377,7 +370,6 @@ async function insertClutchesFromCsv({ outputFolderPath, demoName }: InsertOptio
     tableName: 'clutches',
     csvFilePath,
     columns: [
-      'frame',
       'tick',
       'round_number',
       'opponent_count',
@@ -399,7 +391,6 @@ async function insertPlayersFlashedFromCsv({ outputFolderPath, demoName }: Inser
     tableName: 'player_blinds',
     csvFilePath,
     columns: [
-      'frame',
       'tick',
       'round_number',
       'duration',
@@ -411,6 +402,7 @@ async function insertPlayersFlashedFromCsv({ outputFolderPath, demoName }: Inser
       'flasher_name',
       'flasher_side',
       'is_flasher_controlling_bot',
+      'is_flashed_facing_flashbang',
       'match_checksum',
     ],
   });
@@ -423,7 +415,6 @@ async function insertKillsFromCsv({ outputFolderPath, demoName }: InsertOptions)
     tableName: 'kills',
     csvFilePath,
     columns: [
-      'frame',
       'tick',
       'round_number',
       'killer_name',
@@ -465,6 +456,7 @@ async function insertKillsFromCsv({ outputFolderPath, demoName }: InsertOptions)
       'is_through_smoke',
       'is_no_scope',
       'distance',
+      'time_to_kill',
       'match_checksum',
     ],
   });
@@ -477,7 +469,6 @@ async function insertGrenadeBounces({ outputFolderPath, demoName }: InsertOption
     tableName: 'grenade_bounces',
     csvFilePath,
     columns: [
-      'frame',
       'tick',
       'round_number',
       'grenade_id',
@@ -507,7 +498,6 @@ async function insertGrenadeProjectilesDestroy({ outputFolderPath, demoName }: I
     tableName: 'grenade_projectiles_destroy',
     csvFilePath,
     columns: [
-      'frame',
       'tick',
       'round_number',
       'grenade_id',
@@ -537,7 +527,6 @@ async function insertDecoysStart({ outputFolderPath, demoName }: InsertOptions) 
     tableName: 'decoys_start',
     csvFilePath,
     columns: [
-      'frame',
       'tick',
       'round_number',
       'grenade_id',
@@ -566,7 +555,6 @@ async function insertSmokesStart({ outputFolderPath, demoName }: InsertOptions) 
     tableName: 'smokes_start',
     csvFilePath,
     columns: [
-      'frame',
       'tick',
       'round_number',
       'grenade_id',
@@ -595,7 +583,6 @@ async function insertHeGrenadesExplode({ outputFolderPath, demoName }: InsertOpt
     tableName: 'he_grenades_explode',
     csvFilePath,
     columns: [
-      'frame',
       'tick',
       'round_number',
       'grenade_id',
@@ -624,7 +611,6 @@ async function insertFlashbangsExplode({ outputFolderPath, demoName }: InsertOpt
     tableName: 'flashbangs_explode',
     csvFilePath,
     columns: [
-      'frame',
       'tick',
       'round_number',
       'grenade_id',
@@ -653,7 +639,6 @@ async function insertChatMessages({ outputFolderPath, demoName }: InsertOptions)
     tableName: 'chat_messages',
     csvFilePath,
     columns: [
-      'frame',
       'tick',
       'round_number',
       'sender_steam_id',
@@ -673,7 +658,6 @@ async function insertHostageRescued({ outputFolderPath, demoName }: InsertOption
     tableName: 'hostage_rescued',
     csvFilePath,
     columns: [
-      'frame',
       'tick',
       'round_number',
       'player_steam_id',
@@ -694,7 +678,6 @@ async function insertHostagePickUpStart({ outputFolderPath, demoName }: InsertOp
     tableName: 'hostage_pick_up_start',
     csvFilePath,
     columns: [
-      'frame',
       'tick',
       'round_number',
       'player_steam_id',
@@ -715,7 +698,6 @@ async function insertHostagePickedUp({ outputFolderPath, demoName }: InsertOptio
     tableName: 'hostage_picked_up',
     csvFilePath,
     columns: [
-      'frame',
       'tick',
       'round_number',
       'player_steam_id',
@@ -735,7 +717,17 @@ async function insertChickenDeaths({ outputFolderPath, demoName }: InsertOptions
   await copyCsvIntoTable<ChickenDeathTable>({
     tableName: 'chicken_deaths',
     csvFilePath,
-    columns: ['frame', 'tick', 'round_number', 'killer_steam_id', 'weapon_name', 'match_checksum'],
+    columns: ['tick', 'round_number', 'killer_steam_id', 'weapon_name', 'match_checksum'],
+  });
+}
+
+async function insertPlayerPositionSamples({ outputFolderPath, demoName }: InsertOptions) {
+  const csvFilePath = getCsvFilePath(outputFolderPath, demoName, '_player_position_samples.csv');
+
+  await copyCsvIntoTable<PlayerPositionSampleTable>({
+    tableName: 'player_position_samples',
+    csvFilePath,
+    columns: ['round_number', 'player_steam_id', 'side', 'ticks', 'x', 'y', 'z', 'match_checksum'],
   });
 }
 
@@ -809,6 +801,7 @@ async function insertMatchFromCsv({ outputFolderPath, demoName }: InsertOptions)
         'overtime_count',
         'max_rounds',
         'has_vac_live_ban',
+        'map_geometry_checksum',
       ],
     });
   } catch (error) {
@@ -951,6 +944,10 @@ export async function insertMatch({ checksum, demoPath, outputFolderPath }: Inse
         demoName,
       }),
       insertChatMessages({
+        outputFolderPath,
+        demoName,
+      }),
+      insertPlayerPositionSamples({
         outputFolderPath,
         demoName,
       }),

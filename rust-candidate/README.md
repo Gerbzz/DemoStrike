@@ -1,6 +1,6 @@
 # DemoStrike Rust candidate
 
-An isolated Tauri 2 and React migration candidate for CS Demo Manager 3.20.1. The source baseline is [`akiver/cs-demo-manager` at `7270bc95c8cab87b7f9ddd490fea13c6eda3ace7`](https://github.com/akiver/cs-demo-manager/tree/7270bc95c8cab87b7f9ddd490fea13c6eda3ace7). The candidate does not replace the current DemoStrike, CSthrowback, ClipStrike, or FilmCraft applications.
+An isolated Tauri 2 and React migration candidate for CS Demo Manager 3.21.1 (+56 commits). The source baseline is [`akiver/cs-demo-manager` at `5f394d4d628b967ea106fbb08f74108e34aa7c08`](https://github.com/akiver/cs-demo-manager/tree/5f394d4d628b967ea106fbb08f74108e34aa7c08). The candidate does not replace the current DemoStrike, CSthrowback, ClipStrike, or FilmCraft applications.
 
 The separately runnable proof reads an existing DemoStrike SQLite import and shows a small match library, overview, rounds, players, and utility events. It never imports a demo, writes to the database, launches Counter-Strike, or captures video. Effect metrics honor DemoStrike's versioned supported view; unverified raw values appear as Unavailable. This proof is not the original CS Demo Manager UI or a completed rewrite.
 

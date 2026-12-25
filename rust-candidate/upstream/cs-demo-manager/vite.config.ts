@@ -39,6 +39,9 @@ export default defineConfig({
     tailwindcss(),
     {
       name: 'write-changelog-file',
+      // Apply only on build so that the changelog file is not written during development or testing which would show
+      // the changelog dialog.
+      apply: 'build',
       async closeBundle() {
         // Write a dummy changelog file that will be used to determine if the changelog dialog should be shown.
         await fs.writeFile('./static/changelog', '', 'utf-8');
@@ -79,6 +82,10 @@ export default defineConfig({
       },
       'better-tailwindcss': {
         entryPoint: 'src/ui/index.css',
+        selectors: {
+          // tw`...` marks classes outside a className, see src/ui/styles/tw.ts.
+          extends: [{ kind: 'tag', name: '^tw$' }],
+        },
       },
     },
     ignorePatterns: [

@@ -6,6 +6,7 @@ import { handleError } from '../../handle-error';
 import { fetchPlayerKillsPoints } from 'csdm/node/database/heatmap/fetch-player-kills-points';
 import { fetchPlayerShotsPoints } from 'csdm/node/database/heatmap/fetch-player-shots-points';
 import { fetchPlayerGrenadePoints } from 'csdm/node/database/heatmap/fetch-player-grenade-points';
+import { fetchPlayerPositionsPoints } from 'csdm/node/database/heatmap/fetch-player-positions-points';
 
 export async function fetchPlayerHeatmapPointsHandler(filter: PlayerHeatmapFilter) {
   try {
@@ -24,6 +25,9 @@ export async function fetchPlayerHeatmapPointsHandler(filter: PlayerHeatmapFilte
       case HeatmapEvent.Smoke:
       case HeatmapEvent.Decoy:
         points = await fetchPlayerGrenadePoints(filter);
+        break;
+      case HeatmapEvent.Positions:
+        points = await fetchPlayerPositionsPoints(filter);
         break;
       default:
         assertNever(filter.event, `Unsupported heatmap event: ${filter.event as string}`);

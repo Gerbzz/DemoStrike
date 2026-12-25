@@ -1,11 +1,11 @@
 import type { TeamNumber } from 'csdm/common/types/counter-strike';
+import { sql } from 'kysely';
 import { db } from 'csdm/node/database/database';
 
 export type KillRow = {
   matchChecksum: string;
   roundNumber: number;
   tick: number;
-  frame: number;
   killerSteamId: string;
   killerName: string;
   killerSide: TeamNumber;
@@ -27,6 +27,8 @@ export type KillRow = {
   isVictimBlinded: boolean;
   isNoScope: boolean;
   distance: number;
+  // Milliseconds, null when not available.
+  timeToKill: number | null;
   penetratedObjects: number;
   killerX: number;
   killerY: number;
@@ -49,7 +51,6 @@ export async function fetchKillsRows(checksums: string[]) {
       'match_checksum as matchChecksum',
       'round_number as roundNumber',
       'tick',
-      'frame',
       'killer_steam_id as killerSteamId',
       'killer_name as killerName',
       'killer_side as killerSide',
@@ -71,6 +72,7 @@ export async function fetchKillsRows(checksums: string[]) {
       'is_killer_blinded as isKillerBlinded',
       'is_victim_blinded as isVictimBlinded',
       'distance',
+      sql<number | null>`NULLIF(time_to_kill, -1)`.as('timeToKill'),
       'penetrated_objects as penetratedObjects',
       'killer_x as killerX',
       'killer_y as killerY',

@@ -9,7 +9,7 @@ import { buildPlayerId } from '../build-player-id';
 
 export function useDrawPlayers() {
   const {
-    playerPositions,
+    currentPlayersPositions,
     currentTick,
     focusedPlayerId,
     bombsDefuseStart,
@@ -17,6 +17,7 @@ export function useDrawPlayers() {
     tickrate,
     hostagesPickUpStart,
     hostagesPickedUp,
+    settings: { showPlayerNames },
   } = useViewerContext();
   const bombImage = getBombImage();
 
@@ -24,8 +25,7 @@ export function useDrawPlayers() {
     context: CanvasRenderingContext2D,
     { zoomedToRadarX, zoomedToRadarY, zoomedSize }: InteractiveCanvas,
   ) => {
-    const positions = playerPositions.filter((position) => position.tick === currentTick);
-    const playersAlivePositions = positions.filter((position) => position.isAlive);
+    const playersAlivePositions = currentPlayersPositions.filter((position) => position.isAlive);
 
     for (const position of playersAlivePositions) {
       const x = zoomedToRadarX(position.x, position.z);
@@ -94,10 +94,12 @@ export function useDrawPlayers() {
         context.drawImage(bombImage, bombOffsetX, y - bombOffsetY, zoomedSize(14), zoomedSize(14));
       }
 
-      context.font = `${zoomedSize(10)}px Inter var`;
-      context.fillStyle = 'white';
-      const playerNameOffset = zoomedSize(20);
-      context.fillText(position.playerName, x - playerNameOffset, y + playerNameOffset);
+      if (showPlayerNames) {
+        context.font = `${zoomedSize(10)}px Inter var`;
+        context.fillStyle = 'white';
+        const playerNameOffset = zoomedSize(20);
+        context.fillText(position.playerName, x - playerNameOffset, y + playerNameOffset);
+      }
 
       if (position.flashDurationRemaining > 0) {
         context.beginPath();

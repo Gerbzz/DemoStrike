@@ -6,7 +6,6 @@ export function damageRowToDamage(row: DamageRow): Damage {
     id: row.id,
     matchChecksum: row.match_checksum,
     tick: row.tick,
-    frame: row.frame,
     roundNumber: row.round_number,
     armorDamage: row.armor_damage,
     healthDamage: row.health_damage,
@@ -26,5 +25,6 @@ export function damageRowToDamage(row: DamageRow): Damage {
     weaponType: row.weapon_type,
     hitgroup: row.hitgroup,
     weaponUniqueId: row.weapon_unique_id,
+    timeToDamage: row.time_to_damage >= 0 ? row.time_to_damage : null,
   };
 }

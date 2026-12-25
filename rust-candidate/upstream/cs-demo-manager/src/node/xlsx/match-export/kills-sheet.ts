@@ -18,10 +18,6 @@ export class KillsSheet extends SingleMatchExportSheet<Kill> {
         cellFormatter: (row) => row.tick,
       },
       {
-        name: 'frame',
-        cellFormatter: (row) => row.frame,
-      },
-      {
         name: 'killer_steam_id',
         cellFormatter: (row) => row.killerSteamId,
       },
@@ -68,6 +64,10 @@ export class KillsSheet extends SingleMatchExportSheet<Kill> {
       {
         name: 'distance',
         cellFormatter: (row) => row.distance,
+      },
+      {
+        name: 'time_to_kill',
+        cellFormatter: (row) => row.timeToKill ?? '',
       },
       {
         name: 'is_headshot',

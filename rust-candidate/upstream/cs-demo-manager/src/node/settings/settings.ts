@@ -51,6 +51,8 @@ type UISettings = {
 type AnalyzeSettings = {
   maxConcurrentAnalyses?: number;
   analyzePositions: boolean;
+  // Download the CS2 maps collision geometry to compute the time to damage/kill.
+  computeTimeToDamage: boolean;
 };
 
 export type HlaeSettings = {
@@ -90,7 +92,7 @@ export type PlaybackSettings = {
   csgoExecutablePath?: string;
   // @platform Linux Follow symlinks when looking for the Steam runtime script used to launch the game.
   followSymbolicLinks: boolean;
-  // @platform Linux Path to the Steam runtime script used to launch CS2. If empty or the option is disabled, the script will be searched in the default Steam installation folder.
+  // @platform Linux Path to the Steam runtime script used to launch CS2. If empty or the option is disabled, the script is searched in the Steam libraries.
   cs2SteamRuntimeScriptPath: string;
   customCs2SteamRuntimeScriptLocationEnabled: boolean;
 };
@@ -130,6 +132,7 @@ export type DownloadSettings = {
   downloadRenownDemosInBackground: boolean;
   download5EPlayDemosAtStartup: boolean;
   download5EPlayDemosInBackground: boolean;
+  analyzeDownloadedDemos: boolean;
 };
 
 export type MatchesSettings = MatchFilters;
@@ -157,6 +160,8 @@ export type VideoSettings = {
   width: number;
   height: number;
   closeGameAfterRecording: boolean;
+  // Do not delete the raw files (video, audio, images...) when the game exits with an error.
+  keepRawFilesOnGameError: boolean;
   showOnlyDeathNotices: boolean;
   showXRay: boolean;
   showAssists: boolean;
@@ -175,6 +180,16 @@ export type VideoSettings = {
 
 type BanSettings = {
   ignoreBanBeforeFirstSeen: boolean;
+};
+
+export type Viewer2DSettings = {
+  showPlayerNames: boolean;
+  showChickens: boolean;
+  showDeaths: boolean;
+  showShots: boolean;
+  showKillsFeed: boolean;
+  isBombDamageVisible: boolean;
+  bombDamageOpacity: number;
 };
 
 export type Settings = {
@@ -201,4 +216,5 @@ export type Settings = {
   teams: TeamsSettings;
   teamProfile: TeamProfileSettings;
   ban: BanSettings;
+  viewer2D: Viewer2DSettings;
 };

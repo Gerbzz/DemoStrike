@@ -4,6 +4,7 @@ import clsx from 'clsx';
 import { LeftArrowIcon } from 'csdm/ui/icons/left-arrow-icon';
 import { RightArrowIcon } from '../icons/right-arrow-icon';
 import { Tooltip } from './tooltip';
+import { isEditableTarget } from 'csdm/ui/keyboard/keyboard';
 
 // ⌘ on macOS, CTRL on Windows/Linux
 function isNavigationEvent(event: KeyboardEvent) {
@@ -11,12 +12,7 @@ function isNavigationEvent(event: KeyboardEvent) {
     return false;
   }
 
-  const { target } = event;
-  if (
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
-    (target instanceof HTMLDivElement && target.hasAttribute('contenteditable'))
-  ) {
+  if (isEditableTarget(event.target)) {
     return false;
   }
 
@@ -47,7 +43,6 @@ function NavigationLink({ children, ref, to, isDisabled }: NavigationLinkProps) 
       to={to}
       state={state}
       aria-disabled={isDisabled}
-      viewTransition={true}
     >
       {children}
     </Link>

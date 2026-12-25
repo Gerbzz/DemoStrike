@@ -7,7 +7,6 @@ export type DamageTable = {
   match_checksum: string;
   round_number: number;
   tick: number;
-  frame: number;
   health_damage: number;
   armor_damage: number;
   victim_damage: number;
@@ -27,6 +26,8 @@ export type DamageTable = {
   weapon_name: WeaponName;
   weapon_type: WeaponType;
   weapon_unique_id: string;
+  // Milliseconds, -1 when not available.
+  time_to_damage: number;
 };
 
 export type DamageRow = Selectable<DamageTable>;

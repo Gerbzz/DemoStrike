@@ -15,8 +15,10 @@ import type { GrenadePosition } from './grenade-position';
 import type { ChickenDeath } from './chicken-death';
 import type { ChickenPosition } from './chicken-position';
 import type { BombExploded } from './bomb-exploded';
+import type { HostageRescued } from './hostage-rescued';
 import type { PlayerEconomy } from './player-economy';
 import type { TeamEconomyStats } from './team-economy-stats';
+import type { GrenadeBuy } from './grenade-buy';
 
 export type Match = {
   checksum: string;
@@ -27,6 +29,7 @@ export type Match = {
   type: DemoType;
   serverName: string;
   clientName: string;
+  networkProtocol: number;
   tickCount: number;
   tickrate: number;
   frameRate: number;
@@ -48,8 +51,10 @@ export type Match = {
   bombsPlanted: BombPlanted[];
   bombsDefused: BombDefused[];
   bombsExploded: BombExploded[];
+  hostagesRescued: HostageRescued[];
   chatMessages: ChatMessage[];
   playersEconomies: PlayerEconomy[];
+  grenadeBuys: GrenadeBuy[];
   playerPositions: PlayerPosition[];
   grenadePositions: GrenadePosition[];
   chickenPositions: ChickenPosition[];
@@ -66,5 +71,7 @@ export type Match = {
   tagIds: string[];
   shareCode: string;
   hasVacLiveBan: boolean;
+  // SHA-256 of the map geometry used to compute the time to damage/kill, empty if it was not available.
+  mapGeometryChecksum: string | null;
   teamsEconomyStats: TeamEconomyStats[];
 };

@@ -10,11 +10,11 @@ export type NativeObservedPosition = PlayerPosition & { observedAlive: boolean |
 
 export function useDrawPlayers() {
   const pinned = usePinnedDrawPlayers();
-  const { playerPositions, currentTick } = useViewerContext();
+  const { currentPlayersPositions } = useViewerContext();
   const drawPlayers = (context: CanvasRenderingContext2D, canvas: InteractiveCanvas) => {
     pinned.drawPlayers(context, canvas);
-    for (const position of playerPositions as NativeObservedPosition[]) {
-      if (position.tick !== currentTick || position.observedAlive !== null) continue;
+    for (const position of currentPlayersPositions as NativeObservedPosition[]) {
+      if (position.observedAlive !== null) continue;
       const x = canvas.zoomedToRadarX(position.x, position.z);
       const y = canvas.zoomedToRadarY(position.y, position.z);
       context.save();

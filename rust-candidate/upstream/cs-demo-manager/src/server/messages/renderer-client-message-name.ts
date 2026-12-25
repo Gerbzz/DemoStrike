@@ -14,6 +14,7 @@ export const RendererClientMessageName = {
   FetchMatchDuelsMatrixRows: 'fetch-match-duels-matrix-rows',
   FetchMatchHeatmapPoints: 'fetch-match-heatmap-points',
   Fetch2DViewerData: 'fetch-2d-viewer-data',
+  FetchMapBombDamage: 'fetch-map-bomb-damage',
   UpdateComment: 'update-match-comment',
   UpdatePlayerComment: 'update-player-comment',
   UpdateRoundComment: 'update-round-comment',
@@ -30,6 +31,7 @@ export const RendererClientMessageName = {
   FetchTeam: 'fetch-team',
   FetchTeamHeatmapPoints: 'fetch-team-heatmap-points',
   FetchPlayerHeatmapPoints: 'fetch-player-heatmap-points',
+  FetchPlayerSprays: 'fetch-player-sprays',
   AddDemosToAnalyses: 'add-demos-to-analyses',
   RemoveDemosFromAnalyses: 'remove-demos-from-analyses',
   GenerateMatchPositions: 'generate-match-positions',
@@ -108,6 +110,7 @@ export const RendererClientMessageName = {
   SearchPlayers: 'search-players',
   SearchMaps: 'search-maps',
   FetchLastMigrations: 'fetch-last-migrations',
+  FetchPostgreSqlVersion: 'fetch-postgresql-version',
   ImportDataFromV2Backup: 'import-data-from-v2-backup',
   CapturePlayerView: 'capture-player-view',
 } as const;

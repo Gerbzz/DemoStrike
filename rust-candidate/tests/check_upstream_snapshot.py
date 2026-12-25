@@ -1,5 +1,6 @@
 """Verify the source-only, pinned CS Demo Manager baseline byte for byte.
 
+Pinned commit: akiver/cs-demo-manager@5f394d4d628b967ea106fbb08f74108e34aa7c08 (v3.21.1+56).
 This never installs or executes upstream dependencies or bundled binaries.
 """
 import csv
@@ -32,8 +33,12 @@ def main() -> None:
         if (row["upstream_path"].startswith("src/") or row["upstream_path"] in ROOT_FILES)
         and row["upstream_path"] not in EXCLUDED
     }
-    assert len(expected) == 2827, f"unexpected manifest count: {len(expected)}"
-    actual = {path.relative_to(SNAPSHOT).as_posix() for path in SNAPSHOT.rglob("*") if path.is_file()}
+    assert len(expected) == 2963, f"unexpected manifest count: {len(expected)}"
+    actual = {
+        path.relative_to(SNAPSHOT).as_posix()
+        for path in SNAPSHOT.rglob("*")
+        if path.is_file() and "node_modules" not in path.relative_to(SNAPSHOT).parts
+    }
     actual.remove("LICENSE.inter.txt")
     assert actual == set(expected), f"snapshot paths differ: missing={set(expected)-actual}, extra={actual-set(expected)}"
     for relative, sha in expected.items():
