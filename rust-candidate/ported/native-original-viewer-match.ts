@@ -4,7 +4,7 @@ import type { Match } from 'csdm/common/types/match';
 import type { Round } from 'csdm/common/types/round';
 import type { MatchDetail, RecordedRound, ViewerRoundMeta } from './match-data';
 import { matchRouteKey } from './match-data';
-import { useSourceMatch } from './match-loader';
+import { useOptionalResolvedMatch, useSourceMatch } from './match-loader';
 
 export function nativeSide(side: string | null): TeamNumber {
   if (side === 'CT') return TeamNumber.CT;
@@ -26,9 +26,6 @@ function scoreBefore(detail: MatchDetail, number: number, letter: 'A' | 'B'): nu
 export function originalRound(detail: MatchDetail, recorded: RecordedRound, meta?: ViewerRoundMeta): Round {
   const start = meta?.startTick ?? recorded.startTick ?? 0;
   const end = meta?.endTick ?? recorded.endTick ?? start;
-  // Only fields consumed by the pinned CSDM viewer are adapted. In particular,
-  // the native end tick is not represented as an independently observed
-  // round_officially_ended event.
   return {
     number: recorded.roundNumber,
     startTick: start,
@@ -43,19 +40,33 @@ export function originalRound(detail: MatchDetail, recorded: RecordedRound, meta
   } as Round;
 }
 
-// The original Viewer2D, RoundsBar, and playback controls call this hook.
-// Keep its source truthful: only the fields consumed by those components are
-// supplied, and unknown team/economy fields are never invented.
+// Supplies the typed Match model consumed by Viewer2D, RoundsBar, playback
+// controls, and upstream match analysis hooks.
 export function useCurrentMatch(): Match {
   const detail = useSourceMatch();
-  return useMemo(() => ({
-    checksum: matchRouteKey(detail.summary.id),
-    demoFilePath: detail.summary.demoFilePath ?? '',
-    game: Game.CS2,
-    mapName: detail.summary.mapName,
-    tickrate: detail.summary.tickRate ?? 64,
-    rounds: detail.rounds.map((round) => originalRound(detail, round)),
-    teamA: { name: 'Team A' },
-    teamB: { name: 'Team B' },
-  } as Match), [detail]);
+  const resolved = useOptionalResolvedMatch();
+  return useMemo(() => {
+    const baseRounds = detail.rounds.map((round) => originalRound(detail, round));
+    if (resolved?.csdmMatch) {
+      return {
+        ...(resolved.csdmMatch as unknown as Match),
+        checksum: resolved.canonicalChecksum || matchRouteKey(detail.summary.id),
+        demoFilePath: detail.summary.demoFilePath ?? resolved.csdmMatch.demoFilePath ?? '',
+        game: Game.CS2,
+        mapName: detail.summary.mapName,
+        tickrate: detail.summary.tickRate ?? resolved.csdmMatch.tickrate ?? 64,
+        rounds: baseRounds,
+      } as Match;
+    }
+    return {
+      checksum: matchRouteKey(detail.summary.id),
+      demoFilePath: detail.summary.demoFilePath ?? '',
+      game: Game.CS2,
+      mapName: detail.summary.mapName,
+      tickrate: detail.summary.tickRate ?? 64,
+      rounds: baseRounds,
+      teamA: { name: 'Team A' },
+      teamB: { name: 'Team B' },
+    } as Match;
+  }, [detail, resolved]);
 }
