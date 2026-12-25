@@ -2,7 +2,7 @@
 """Build a test translation unit from pinned, unmodified scheduler source slices.
 
 The input files must be the two official advancedfx files at commit
-7567c24ec2501a7b07cda6213ece4540e57b5039. This script copies selected
+3a473d358a8443cb43e5139bbb703aa6215ceb56 (3a473d3 / v2.194.0). This script copies selected
 method bodies verbatim; it never translates the scheduler algorithm.
 """
 
@@ -269,7 +269,7 @@ def main() -> None:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(generated, encoding="utf-8")
     manifest = {
-        "commit": "7567c24ec2501a7b07cda6213ece4540e57b5039",
+        "commit": "3a473d358a8443cb43e5139bbb703aa6215ceb56",
         "inputs": {
             "CommandSystem.cpp": hashlib.sha256(cpp_bytes).hexdigest(),
             "CommandSystem.h": hashlib.sha256(header_bytes).hexdigest(),

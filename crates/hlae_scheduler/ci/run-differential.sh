@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-commit=7567c24ec2501a7b07cda6213ece4540e57b5039
+commit="${HLAE_SCHEDULER_PINNED_COMMIT:-3a473d358a8443cb43e5139bbb703aa6215ceb56}"
 mkdir -p reference/pinned
 curl -fsSL "https://raw.githubusercontent.com/advancedfx/advancedfx/$commit/shared/CommandSystem.cpp" -o reference/pinned/CommandSystem.cpp
 curl -fsSL "https://raw.githubusercontent.com/advancedfx/advancedfx/$commit/shared/CommandSystem.h" -o reference/pinned/CommandSystem.h

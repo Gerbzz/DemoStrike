@@ -10,6 +10,7 @@ The earlier public DemoStrike source already reused these selected Rust modules 
 - `src-tauri/src/db/mod.rs` -> `src/db/mod.rs`
 - `src-tauri/src/db/queries.rs` -> `src/db/queries.rs`
 - `src-tauri/src/error.rs` -> `src/error.rs`
+- `src-tauri/src/steam.rs` -> `src/steam_guard.rs` (Wave 1C capture-safety adaptation: active Windows Steam account detection via `HKCU\Software\Valve\Steam` and `config/loginusers.vdf`, upgraded with fail-closed `required_steam_id64` allowlist and explicit `blocked_main_steam_id64` main-account denylist per ADR-3 and ADR-7 rule 8)
 
 Per ADR-7 rule 8 (Wave 2B synced 2D radar renderer), these additional modules are ported from Neil's private `Gerbzz/csthrowback`:
 
