@@ -2,8 +2,10 @@
 
 This is an isolated, dependency-free Rust crate for the **core scheduler** in
 advancedfx `CommandSystem.cpp` and `.h` at commit
-`7567c24ec2501a7b07cda6213ece4540e57b5039`. It is a source handoff for
-DemoStrike, not a full HLAE rewrite or a change to the active DemoStrike worker.
+`3a473d358a8443cb43e5139bbb703aa6215ceb56` (`3a473d3`, HLAE `v2.194.0` source
+reference; `shared/CommandSystem.*` is byte-identical to `7567c24`). It is a
+source handoff for DemoStrike, not a full HLAE rewrite or a change to the active
+DemoStrike worker.
 See [SOURCE_INVENTORY.md](SOURCE_INVENTORY.md) and
 [LICENSE-ADVANCEDFX](LICENSE-ADVANCEDFX).
 

@@ -20,6 +20,8 @@ pub mod media_tools;
 pub mod runtime_resources;
 #[cfg(feature = "native-ui")]
 pub mod ui;
+pub mod steam_guard;
+pub mod config_guard;
 
 use analysis::{AnalyzedMatch, build_match, validate_import};
 use error::AppResult;

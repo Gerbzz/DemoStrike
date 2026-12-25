@@ -14,6 +14,8 @@ jobs:
   scheduler-parity:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      HLAE_SCHEDULER_PINNED_COMMIT: 3a473d358a8443cb43e5139bbb703aa6215ceb56
     defaults:
       run:
         working-directory: crates/hlae_scheduler
@@ -23,7 +25,7 @@ jobs:
         run: rustc --version && cargo --version
       - name: Test isolated scheduler crate
         run: CARGO_INCREMENTAL=0 cargo test --locked --offline
-      - name: Compare pinned original C++ source with Rust traces
+      - name: Compare pinned advancedfx 3a473d3 C++ source with Rust traces
         run: bash ci/run-differential.sh
       - name: Preserve source manifest and traces
         if: always()

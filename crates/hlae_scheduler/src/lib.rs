@@ -1,5 +1,5 @@
 //! Pure Rust scheduler port of advancedfx `CommandSystem` at commit
-//! `7567c24ec2501a7b07cda6213ece4540e57b5039`.
+//! `3a473d358a8443cb43e5139bbb703aa6215ceb56` (`3a473d3`, HLAE `v2.194.0`).
 //! Copyright (c) 2021 advancedfx.org. See `LICENSE-ADVANCEDFX`.
 //! This crate returns inert command strings; it does not execute them.
 
