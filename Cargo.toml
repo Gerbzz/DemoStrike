@@ -6,7 +6,7 @@ publish = false
 
 [features]
 default = []
-native-ui = ["dep:eframe", "dep:rfd", "dep:cpal", "dep:image", "dep:filmcraft-engine", "dep:filmcraft-export", "dep:filmcraft-project", "dep:filmcraft-time", "dep:filmcraft-ui-egui"]
+native-ui = ["dep:eframe", "dep:rfd", "dep:cpal", "dep:filmcraft-engine", "dep:filmcraft-export", "dep:filmcraft-project", "dep:filmcraft-time", "dep:filmcraft-ui-egui"]
 legacy-editor-proof = ["native-ui", "dep:clipstrike-ui", "dep:clipstrike-media"]
 offline-filmcraft = ["dep:filmcraft-format", "dep:filmcraft-project", "dep:filmcraft-time"]
 
@@ -32,7 +32,7 @@ filmcraft-ui-egui = { path = "third_party/filmcraft_source/crates/ui-egui", opti
 eframe = { version = "0.36", default-features = false, features = ["accesskit", "default_fonts", "wgpu", "wayland", "x11"], optional = true }
 rfd = { version = "0.17", optional = true }
 cpal = { version = "0.16", optional = true }
-image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading"] }

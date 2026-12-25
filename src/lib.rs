@@ -17,6 +17,7 @@ pub mod parser;
 pub mod package;
 pub mod media_probe;
 pub mod media_tools;
+pub mod replay2d;
 pub mod runtime_resources;
 #[cfg(feature = "native-ui")]
 pub mod ui;
