@@ -3,6 +3,8 @@ pub mod db;
 pub mod demo_import;
 pub mod capture_request;
 pub mod edit_handoff;
+pub mod film_assembler;
+pub mod filmstrike_locator;
 pub mod capture_project;
 pub mod capture_receipt;
 pub mod capture_qc;

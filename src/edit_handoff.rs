@@ -1,19 +1,23 @@
 //! Offline editorial handoff for a verified CSthrowback capture request.
 //! No clips, media assets, receipts, or recording claims are created here.
 use crate::capture_request::{
-    build_capture_request, save_request_noclobber, CaptureRequest, PlannedTake,
+    CaptureRequest, PlannedTake, build_capture_request, save_request_noclobber,
 };
 use clipstrike_core::project::{Marker, Project, Track};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-pub const EDIT_HANDOFF_VERSION: u32 = 2;
+pub const EDIT_HANDOFF_VERSION_V2: u32 = 2;
+pub const EDIT_HANDOFF_VERSION: u32 = 3;
 pub const DEFAULT_LINEUP_HOLD_MS: i64 = 1_200;
 pub const EDITOR_FRAME_RATE: u32 = 60;
 
-fn frame_at_ms(ms: i64) -> Result<i64, String> {
+pub const CAMERA_ROLES: [&str; 3] = ["player_pov", "third_person_reference", "projectile"];
+
+pub fn frame_at_ms(ms: i64) -> Result<i64, String> {
     if ms < 0 {
         return Err("negative editor timeline time".into());
     }
@@ -21,7 +25,7 @@ fn frame_at_ms(ms: i64) -> Result<i64, String> {
         .map_err(|_| "editor frame number overflows".into())
 }
 
-fn ms_at_frame(frame: i64) -> Result<i64, String> {
+pub fn ms_at_frame(frame: i64) -> Result<i64, String> {
     if frame < 0 {
         return Err("negative editor frame number".into());
     }
@@ -32,7 +36,111 @@ fn ms_at_frame(frame: i64) -> Result<i64, String> {
     .map_err(|_| "editor time overflows".into())
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Computes the 60 fps media source-in frame offset from an observed HLAE
+/// record-start tick (Trap T-08, PROJECT.md §5.2):
+/// `round((plan_tick - observed_start_tick) * 60 / tick_rate)`.
+pub fn source_frame_offset(
+    plan_tick: i64,
+    observed_start_tick: i64,
+    tick_rate: f64,
+) -> Result<i64, String> {
+    if !tick_rate.is_finite() || !(1.0..=1024.0).contains(&tick_rate) {
+        return Err("invalid demo tick rate for source frame offset".into());
+    }
+    if observed_start_tick > plan_tick {
+        return Err(format!(
+            "observed start tick {observed_start_tick} is after planned start tick {plan_tick}"
+        ));
+    }
+    let delta_ticks = plan_tick
+        .checked_sub(observed_start_tick)
+        .ok_or("source tick delta overflow")?;
+    let frames = (delta_ticks as f64 * f64::from(EDITOR_FRAME_RATE) / tick_rate).round();
+    if !frames.is_finite() || frames < 0.0 || frames > i64::MAX as f64 {
+        return Err("source frame offset exceeds editor range".into());
+    }
+    Ok(frames as i64)
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EditMediaBindings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pov: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub third: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projectile: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radar_pip: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pov_wav: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projectile_wav: Option<PathBuf>,
+}
+
+impl EditMediaBindings {
+    pub fn is_complete(&self) -> bool {
+        self.pov.is_some()
+            && self.third.is_some()
+            && self.projectile.is_some()
+            && self.radar_pip.is_some()
+            && self.pov_wav.is_some()
+            && self.projectile_wav.is_some()
+    }
+
+    pub fn validate_complete(&self) -> Result<(), String> {
+        let missing: Vec<&str> = [
+            ("pov", self.pov.is_none()),
+            ("third", self.third.is_none()),
+            ("projectile", self.projectile.is_none()),
+            ("radar_pip", self.radar_pip.is_none()),
+            ("pov_wav", self.pov_wav.is_none()),
+            ("projectile_wav", self.projectile_wav.is_none()),
+        ]
+        .into_iter()
+        .filter_map(|(name, is_missing)| is_missing.then_some(name))
+        .collect();
+        if !missing.is_empty() {
+            return Err(format!(
+                "capture-edit-plan v3 media bindings missing: {}",
+                missing.join(", ")
+            ));
+        }
+        Ok(())
+    }
+
+    /// Returns the 6 media files in the exact §5.3 stage-01 `file.import` order:
+    /// `[pov, third, projectile, radar_pip, pov_wav, projectile_wav]`.
+    pub fn ordered_import_paths(&self) -> Result<[&Path; 6], String> {
+        self.validate_complete()?;
+        Ok([
+            self.pov.as_deref().unwrap(),
+            self.third.as_deref().unwrap(),
+            self.projectile.as_deref().unwrap(),
+            self.radar_pip.as_deref().unwrap(),
+            self.pov_wav.as_deref().unwrap(),
+            self.projectile_wav.as_deref().unwrap(),
+        ])
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EditPlanOptions {
+    /// Explicit pause tick overriding the default 0.75 s pre-release hold (§5.2).
+    /// Must fall strictly inside both the POV and third-person takes and before release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_tick: Option<i64>,
+    /// Per-camera-role observed record-start ticks from HLAE (`DEMOSTRIKE_OBSERVE`, Trap T-08).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub observed_start_ticks: BTreeMap<String, i64>,
+    /// Optional verified media bindings for v3 assembly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_bindings: Option<EditMediaBindings>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct EditSpan {
     pub kind: String,
@@ -53,16 +161,79 @@ pub struct OfflineEditPlan {
     pub capture_request: CaptureRequest,
     pub timeline_origin_tick: i64,
     pub lineup_hold_tick: i64,
+    /// v3 explicit hold tick (§5.2). Mirrors `lineup_hold_tick` for new plans;
+    /// `None` when deserialized from a legacy v2 plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_tick: Option<i64>,
     pub lineup_hold_ms: i64,
     pub lineup_hold_frames: i64,
     pub throw_timeline_ms: i64,
     pub throw_timeline_frame: i64,
     pub editor_frame_rate: u32,
     pub spans: Vec<EditSpan>,
+    /// v3 continuous Track V4 radar span (`0 -> total_frames`, hold pre-rendered in).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radar_span: Option<EditSpan>,
+    /// v3 per-role observed record-start ticks (Trap T-08).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub observed_start_ticks: BTreeMap<String, i64>,
+    /// v3 verified media file bindings (`pov`, `third`, `projectile`, `radar_pip`, `pov_wav`, `projectile_wav`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_bindings: Option<EditMediaBindings>,
     pub editor_project: String,
     pub capture_request_file: String,
     pub filmcraft_project_file: Option<String>,
     pub media_state: String,
+}
+
+impl OfflineEditPlan {
+    pub fn is_supported_version(&self) -> bool {
+        matches!(self.version, EDIT_HANDOFF_VERSION_V2 | EDIT_HANDOFF_VERSION)
+    }
+
+    pub fn effective_hold_tick(&self) -> i64 {
+        self.hold_tick.unwrap_or(self.lineup_hold_tick)
+    }
+
+    pub fn observed_start_tick_for(&self, camera_role: &str) -> Option<i64> {
+        self.observed_start_ticks.get(camera_role).copied()
+    }
+
+    /// Computes the 60 fps source-in frame offset for `camera_role` using its
+    /// recorded `observed_start_tick` when present, or `0` for legacy v2 plans.
+    pub fn source_in_frame_for_role(&self, camera_role: &str) -> Result<i64, String> {
+        let take = self
+            .capture_request
+            .takes
+            .iter()
+            .find(|take| take.camera_role == camera_role)
+            .ok_or_else(|| format!("edit plan missing {camera_role} take"))?;
+        match self.observed_start_tick_for(camera_role) {
+            Some(observed) => {
+                source_frame_offset(take.start_tick, observed, self.capture_request.tick_rate)
+            }
+            None => Ok(0),
+        }
+    }
+
+    pub fn total_timeline_frames(&self) -> Result<i64, String> {
+        self.spans
+            .iter()
+            .map(|span| span.timeline_end_frame)
+            .max()
+            .filter(|frames| *frames > 0)
+            .ok_or_else(|| "edit plan has no positive timeline span".into())
+    }
+
+    pub fn detonation_timeline_frame(&self) -> Result<i64, String> {
+        frame_at_ms(source_ms(
+            self.timeline_origin_tick,
+            self.capture_request.detonate_tick,
+            self.capture_request.tick_rate,
+        )?)?
+        .checked_add(self.lineup_hold_frames)
+        .ok_or_else(|| "detonation timeline overflow".into())
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -79,7 +250,7 @@ pub struct SavedEditHandoff {
     pub lineup_hold_ms: i64,
 }
 
-fn source_ms(origin: i64, tick: i64, rate: f64) -> Result<i64, String> {
+pub fn source_ms(origin: i64, tick: i64, rate: f64) -> Result<i64, String> {
     let value = ((tick - origin) as f64 * 1_000.0 / rate).round();
     if !value.is_finite() || value < 0.0 || value > i64::MAX as f64 {
         return Err("capture timing exceeds the editor timeline".into());
@@ -90,6 +261,14 @@ fn source_ms(origin: i64, tick: i64, rate: f64) -> Result<i64, String> {
 pub fn build_edit_plan(
     request: CaptureRequest,
     lineup_hold_ms: i64,
+) -> Result<OfflineEditPlan, String> {
+    build_edit_plan_v3(request, lineup_hold_ms, EditPlanOptions::default())
+}
+
+pub fn build_edit_plan_v3(
+    request: CaptureRequest,
+    lineup_hold_ms: i64,
+    options: EditPlanOptions,
 ) -> Result<OfflineEditPlan, String> {
     if !(250..=5_000).contains(&lineup_hold_ms) {
         return Err("lineup pause must be between 250 and 5000 milliseconds".into());
@@ -107,7 +286,7 @@ pub fn build_edit_plan(
     {
         return Err("unsupported or incomplete source-bound capture request".into());
     }
-    let roles = ["player_pov", "third_person_reference", "projectile"];
+    let roles = CAMERA_ROLES;
     if request.takes.len() != roles.len()
         || roles.iter().any(|role| {
             request
@@ -122,22 +301,57 @@ pub fn build_edit_plan(
             "capture request must contain one POV, third-person, and projectile take".into(),
         );
     }
+    for (role, observed_tick) in &options.observed_start_ticks {
+        let Some(take) = request.takes.iter().find(|take| take.camera_role == *role) else {
+            return Err(format!(
+                "unknown camera role '{role}' in observedStartTicks"
+            ));
+        };
+        if *observed_tick < 0 {
+            return Err(format!(
+                "negative observed start tick {observed_tick} for {role}"
+            ));
+        }
+        source_frame_offset(take.start_tick, *observed_tick, request.tick_rate)?;
+    }
     let origin = request
         .takes
         .iter()
         .map(|take| take.start_tick)
         .min()
         .unwrap();
+    let pov_take = request
+        .takes
+        .iter()
+        .find(|take| take.camera_role == "player_pov")
+        .unwrap();
+    let third_take = request
+        .takes
+        .iter()
+        .find(|take| take.camera_role == "third_person_reference")
+        .unwrap();
     let pre_release = (request.tick_rate * 0.75).round() as i64;
-    let hold_tick = request.throw_tick.saturating_sub(pre_release).max(
-        request
-            .takes
-            .iter()
-            .filter(|take| take.camera_role == "third_person_reference")
-            .map(|take| take.start_tick)
-            .min()
-            .unwrap(),
-    );
+    let hold_tick = match options.hold_tick {
+        Some(explicit) => {
+            if explicit <= pov_take.start_tick
+                || explicit >= pov_take.end_tick
+                || explicit <= third_take.start_tick
+                || explicit >= third_take.end_tick
+                || explicit <= origin
+                || explicit >= request.throw_tick
+            {
+                return Err(
+                    "explicit hold_tick must fall inside both POV and third-person takes before release"
+                        .into(),
+                );
+            }
+            explicit
+        }
+        None => request
+            .throw_tick
+            .saturating_sub(pre_release)
+            .max(third_take.start_tick),
+    };
     if hold_tick <= origin || hold_tick >= request.throw_tick {
         return Err(
             "throw has no common pre-release lineup moment for synchronized cameras".into(),
@@ -241,26 +455,63 @@ pub fn build_edit_plan(
         span.timeline_start_ms = ms_at_frame(span.timeline_start_frame)?;
         span.timeline_end_ms = ms_at_frame(span.timeline_end_frame)?;
     }
+    let total_frames = spans
+        .iter()
+        .map(|span| span.timeline_end_frame)
+        .max()
+        .ok_or("edit plan has no spans")?;
+    let max_source_end_tick = request
+        .takes
+        .iter()
+        .map(|take| take.end_tick)
+        .max()
+        .unwrap();
+    let radar_span = Some(EditSpan {
+        kind: "radar_continuous".into(),
+        camera_role: "radar_pip".into(),
+        source_start_tick: origin,
+        source_end_tick: max_source_end_tick,
+        timeline_start_ms: 0,
+        timeline_end_ms: ms_at_frame(total_frames)?,
+        timeline_start_frame: 0,
+        timeline_end_frame: total_frames,
+    });
     let throw_timeline_frame = shifted_source_frame(request.throw_tick, true)?;
     let throw_timeline_ms = ms_at_frame(throw_timeline_frame)?;
+    let has_complete_media = options
+        .media_bindings
+        .as_ref()
+        .is_some_and(EditMediaBindings::is_complete);
     Ok(OfflineEditPlan {
         version: EDIT_HANDOFF_VERSION,
-        status: "planning_only".into(),
+        status: if has_complete_media {
+            "media_bound".into()
+        } else {
+            "planning_only".into()
+        },
         capture_request: request,
         timeline_origin_tick: origin,
         lineup_hold_tick: hold_tick,
+        hold_tick: Some(hold_tick),
         lineup_hold_ms,
         lineup_hold_frames,
         throw_timeline_ms,
         throw_timeline_frame,
         editor_frame_rate: EDITOR_FRAME_RATE,
         spans,
+        radar_span,
+        observed_start_ticks: options.observed_start_ticks,
+        media_bindings: options.media_bindings,
         editor_project: "ClipStrike .cstrike with empty editorial lanes and editable cue markers"
             .into(),
         capture_request_file: "capture-request.json".into(),
         filmcraft_project_file: cfg!(feature = "offline-filmcraft")
             .then(|| "offline-edit.fcproj".into()),
-        media_state: "unrecorded; no accepted capture package, clip, or audio".into(),
+        media_state: if has_complete_media {
+            "bound to verified capture media".into()
+        } else {
+            "unrecorded; no accepted capture package, clip, or audio".into()
+        },
     })
 }
 
@@ -269,7 +520,25 @@ pub fn build_from_library(
     event_id: i64,
     lineup_hold_ms: i64,
 ) -> Result<OfflineEditPlan, String> {
-    build_edit_plan(build_capture_request(database, event_id)?, lineup_hold_ms)
+    build_from_library_v3(
+        database,
+        event_id,
+        lineup_hold_ms,
+        EditPlanOptions::default(),
+    )
+}
+
+pub fn build_from_library_v3(
+    database: &Path,
+    event_id: i64,
+    lineup_hold_ms: i64,
+    options: EditPlanOptions,
+) -> Result<OfflineEditPlan, String> {
+    build_edit_plan_v3(
+        build_capture_request(database, event_id)?,
+        lineup_hold_ms,
+        options,
+    )
 }
 
 /// A real ClipStrike project: its native schema, empty named tracks, and
@@ -589,9 +858,11 @@ mod tests {
             };
             assert_eq!(end(&longer) - end(&standard), 800);
         }
-        assert!(build_edit_plan(request(), 0)
-            .unwrap_err()
-            .contains("lineup pause"));
+        assert!(
+            build_edit_plan(request(), 0)
+                .unwrap_err()
+                .contains("lineup pause")
+        );
     }
 
     #[test]
@@ -697,15 +968,112 @@ mod tests {
                 panic!("FilmCraft handoff is not a sequence");
             };
             assert_eq!(sequence.video_tracks.len(), 3);
-            assert!(sequence
-                .video_tracks
-                .iter()
-                .all(|track| track.items.is_empty()));
+            assert!(
+                sequence
+                    .video_tracks
+                    .iter()
+                    .all(|track| track.items.is_empty())
+            );
             assert_eq!(sequence.markers.len(), 4);
         }
         assert_eq!(
             loaded.capture_request.demo_sha256,
             plan.capture_request.demo_sha256
         );
+    }
+
+    #[test]
+    fn v3_edit_plan_supports_explicit_hold_tick_observed_offsets_media_and_radar_span() {
+        let mut observed = BTreeMap::new();
+        observed.insert("player_pov".into(), 773);
+        observed.insert("third_person_reference".into(), 869);
+        observed.insert("projectile".into(), 997);
+
+        let bindings = EditMediaBindings {
+            pov: Some(PathBuf::from("job/pov.mp4")),
+            third: Some(PathBuf::from("job/third.mp4")),
+            projectile: Some(PathBuf::from("job/projectile.mp4")),
+            radar_pip: Some(PathBuf::from("job/radar_pip.mp4")),
+            pov_wav: Some(PathBuf::from("job/pov.wav")),
+            projectile_wav: Some(PathBuf::from("job/projectile.wav")),
+        };
+
+        let plan = build_edit_plan_v3(
+            request(),
+            DEFAULT_LINEUP_HOLD_MS,
+            EditPlanOptions {
+                hold_tick: Some(920),
+                observed_start_ticks: observed,
+                media_bindings: Some(bindings.clone()),
+            },
+        )
+        .unwrap();
+
+        assert_eq!(plan.version, EDIT_HANDOFF_VERSION);
+        assert_eq!(plan.status, "media_bound");
+        assert_eq!(plan.hold_tick, Some(920));
+        assert_eq!(plan.lineup_hold_tick, 920);
+        assert_eq!(plan.effective_hold_tick(), 920);
+        assert_eq!(plan.source_in_frame_for_role("player_pov").unwrap(), 3);
+        assert_eq!(
+            plan.source_in_frame_for_role("third_person_reference")
+                .unwrap(),
+            3
+        );
+        assert_eq!(plan.source_in_frame_for_role("projectile").unwrap(), 3);
+        assert_eq!(plan.media_bindings.as_ref(), Some(&bindings));
+
+        let radar = plan.radar_span.as_ref().expect("v3 plan has radar_span");
+        assert_eq!(radar.camera_role, "radar_pip");
+        assert_eq!(radar.kind, "radar_continuous");
+        assert_eq!(radar.timeline_start_frame, 0);
+        assert_eq!(
+            radar.timeline_end_frame,
+            plan.total_timeline_frames().unwrap()
+        );
+
+        let invalid_hold = build_edit_plan_v3(
+            request(),
+            DEFAULT_LINEUP_HOLD_MS,
+            EditPlanOptions {
+                hold_tick: Some(872),
+                ..EditPlanOptions::default()
+            },
+        );
+        assert!(invalid_hold.is_err());
+
+        let mut bad_observed = BTreeMap::new();
+        bad_observed.insert("player_pov".into(), 780);
+        let invalid_observed = build_edit_plan_v3(
+            request(),
+            DEFAULT_LINEUP_HOLD_MS,
+            EditPlanOptions {
+                observed_start_ticks: bad_observed,
+                ..EditPlanOptions::default()
+            },
+        );
+        assert!(invalid_observed.is_err());
+    }
+
+    #[test]
+    fn v2_edit_plan_json_remains_backward_compatible() {
+        let v3 = build_edit_plan(request(), DEFAULT_LINEUP_HOLD_MS).unwrap();
+        let mut value = serde_json::to_value(&v3).unwrap();
+        let obj = value.as_object_mut().unwrap();
+        obj.insert("version".into(), serde_json::json!(EDIT_HANDOFF_VERSION_V2));
+        obj.remove("holdTick");
+        obj.remove("radarSpan");
+        obj.remove("observedStartTicks");
+        obj.remove("mediaBindings");
+
+        let parsed: OfflineEditPlan = serde_json::from_value(value).unwrap();
+        assert_eq!(parsed.version, EDIT_HANDOFF_VERSION_V2);
+        assert!(parsed.is_supported_version());
+        assert_eq!(parsed.hold_tick, None);
+        assert_eq!(parsed.effective_hold_tick(), parsed.lineup_hold_tick);
+        assert!(parsed.observed_start_ticks.is_empty());
+        assert_eq!(parsed.media_bindings, None);
+        assert_eq!(parsed.radar_span, None);
+        assert_eq!(parsed.source_in_frame_for_role("player_pov").unwrap(), 0);
     }
 }
