@@ -157,7 +157,140 @@ fn run() -> Result<(), String> {
             println!("recovered {}: {} clips", package.root.display(), package.manifest.clips.len());
             Ok(())
         }
-        _ => Err("usage: demostrike-cli probe-demo <demo.dem> | import-demo <demo.dem> <matches.sqlite> | plan-capture <matches.sqlite> <event-id> <new-request.json> | preflight-capture <request.json> <cs2.exe> <HLAE.exe> <ffmpeg.exe> <ffprobe.exe> | stage-pov-pilot/stage-event-pilot <request.json> <cs2.exe> <HLAE.exe> <ffmpeg.exe> <ffprobe.exe> <new-folder> | launch-pov-pilot/launch-event-pilot <manifest.json> | seal-capture <request.json> <reviewed-receipt.json> <new-package-folder> | import-capture-package <accepted-package-folder> <new-project.cstrike> | inspect-demo <demo.dem> | analyze <raw-demo-facts.json> | package <draft.json> <new-package-folder> | package-structural <draft.json> <new-package-folder> | probe-pair <video.mp4> <audio.wav> | recover <package-folder>".into()),
+        [command, rest @ ..] if command == "export-dcn-handoff" => {
+            run_export_dcn_handoff(rest)
+        }
+        _ => Err("usage: demostrike-cli probe-demo <demo.dem> | import-demo <demo.dem> <matches.sqlite> | plan-capture <matches.sqlite> <event-id> <new-request.json> | preflight-capture <request.json> <cs2.exe> <HLAE.exe> <ffmpeg.exe> <ffprobe.exe> | stage-pov-pilot/stage-event-pilot <request.json> <cs2.exe> <HLAE.exe> <ffmpeg.exe> <ffprobe.exe> <new-folder> | launch-pov-pilot/launch-event-pilot <manifest.json> | seal-capture <request.json> <reviewed-receipt.json> <new-package-folder> | import-capture-package <accepted-package-folder> <new-project.cstrike> | export-dcn-handoff (<database.sqlite> <handoff-config.json> <output-dir> | <handoff-config.json> | --config <handoff-config.json> [--db <db>] [--out <dir>] [--baseline-catalog <catalog.json>] [--vrf-cli <Source2Viewer-CLI.exe>] [--cs2-root <cs2-dir>] [--json]) | inspect-demo <demo.dem> | analyze <raw-demo-facts.json> | package <draft.json> <new-package-folder> | package-structural <draft.json> <new-package-folder> | probe-pair <video.mp4> <audio.wav> | recover <package-folder>".into()),
     }
+}
+
+fn run_export_dcn_handoff(args: &[String]) -> Result<(), String> {
+    if args.is_empty() {
+        return Err("export-dcn-handoff requires <handoff-config.json>, <database.sqlite> <handoff-config.json> <output-dir>, or --config <handoff-config.json>".into());
+    }
+
+    let mut config_path: Option<std::path::PathBuf> = None;
+    let mut db_override: Option<std::path::PathBuf> = None;
+    let mut out_override: Option<std::path::PathBuf> = None;
+    let mut baseline_override: Option<std::path::PathBuf> = None;
+    let mut vrf_override: Option<std::path::PathBuf> = None;
+    let mut cs2_override: Option<std::path::PathBuf> = None;
+    let mut emit_json = false;
+    let mut positionals: Vec<&str> = Vec::new();
+
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--config" => {
+                i += 1;
+                let value = args.get(i).ok_or("--config requires a path")?;
+                config_path = Some(value.into());
+            }
+            "--db" => {
+                i += 1;
+                let value = args.get(i).ok_or("--db requires a path")?;
+                db_override = Some(value.into());
+            }
+            "--out" => {
+                i += 1;
+                let value = args.get(i).ok_or("--out requires a path")?;
+                out_override = Some(value.into());
+            }
+            "--baseline-catalog" => {
+                i += 1;
+                let value = args.get(i).ok_or("--baseline-catalog requires a path")?;
+                baseline_override = Some(value.into());
+            }
+            "--vrf-cli" => {
+                i += 1;
+                let value = args.get(i).ok_or("--vrf-cli requires a path")?;
+                vrf_override = Some(value.into());
+            }
+            "--cs2-root" => {
+                i += 1;
+                let value = args.get(i).ok_or("--cs2-root requires a path")?;
+                cs2_override = Some(value.into());
+            }
+            "--json" => {
+                emit_json = true;
+            }
+            flag if flag.starts_with("--") => {
+                return Err(format!("unknown export-dcn-handoff option: {flag}"));
+            }
+            pos => positionals.push(pos),
+        }
+        i += 1;
+    }
+
+    match positionals.as_slice() {
+        [] => {}
+        [cfg] => {
+            if config_path.is_none() {
+                config_path = Some((*cfg).into());
+            }
+        }
+        [db, cfg, out] => {
+            if db_override.is_none() {
+                db_override = Some((*db).into());
+            }
+            if config_path.is_none() {
+                config_path = Some((*cfg).into());
+            }
+            if out_override.is_none() {
+                out_override = Some((*out).into());
+            }
+        }
+        _ => {
+            return Err("export-dcn-handoff expects either <handoff-config.json> or <database.sqlite> <handoff-config.json> <output-dir>".into());
+        }
+    }
+
+    let cfg_path = config_path.ok_or("export-dcn-handoff requires a handoff config JSON path")?;
+    let bytes = std::fs::read(&cfg_path)
+        .map_err(|error| format!("cannot read {}: {error}", cfg_path.display()))?;
+    let mut request: demostrike::dcn_export::DcnHandoffRequest = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("invalid handoff config {}: {error}", cfg_path.display()))?;
+
+    if let Some(db) = db_override {
+        request.source_db_path = db;
+    }
+    if let Some(out) = out_override {
+        request.output_dir = out;
+    }
+    if let Some(baseline) = baseline_override {
+        request.baseline_catalog_path = Some(baseline);
+    }
+    if let Some(vrf) = vrf_override {
+        request.vrf_cli_path = Some(vrf);
+    }
+    if let Some(cs2) = cs2_override {
+        request.cs2_root = Some(cs2);
+    }
+
+    let receipt = demostrike::dcn_export::export_dcn_handoff(&request)
+        .map_err(|error| error.to_string())?;
+
+    if emit_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&receipt).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "exported DCN handoff to {}: snapshot {}, {} match(es), {} event(s), {} guide(s); baseline preserved: {} matches / {} events / {} guides; de_cbble={}, brand_leaks={}, path_leaks={}",
+            request.output_dir.display(),
+            receipt.snapshot_db_path.display(),
+            receipt.appended_matches,
+            receipt.appended_events,
+            receipt.appended_videos,
+            receipt.baseline_matches_preserved,
+            receipt.baseline_events_preserved,
+            receipt.baseline_videos_preserved,
+            receipt.gates.de_cbble_supported,
+            receipt.gates.blocked_brand_terms_found,
+            receipt.gates.local_path_leaks_found,
+        );
+    }
+    Ok(())
 }
 
