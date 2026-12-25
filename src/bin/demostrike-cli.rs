@@ -1,6 +1,8 @@
 use std::path::Path;
 use demostrike::demo_import::DemoFactsParser;
 
+const USAGE: &str = "usage: demostrike-cli probe-demo <demo.dem> | import-demo <demo.dem> <matches.sqlite> | plan-capture <matches.sqlite> <event-id> <new-request.json> | preflight-capture <request.json> <cs2.exe> <HLAE.exe> <ffmpeg.exe> <ffprobe.exe> | stage-pov-pilot/stage-event-pilot <request.json> <cs2.exe> <HLAE.exe> <ffmpeg.exe> <ffprobe.exe> <new-folder> | launch-pov-pilot/launch-event-pilot <manifest.json> | seal-capture <request.json> <reviewed-receipt.json> <new-package-folder> | import-capture-package <accepted-package-folder> <new-project.cstrike> | export-dcn-handoff (<database.sqlite> <handoff-config.json> <output-dir> | <handoff-config.json> | --config <handoff-config.json> [--db <db>] [--out <dir>] [--baseline-catalog <catalog.json>] [--vrf-cli <Source2Viewer-CLI.exe>] [--cs2-root <cs2-dir>] [--json]) | inspect-demo <demo.dem> | analyze <raw-demo-facts.json> | package <draft.json> <new-package-folder> | package-structural <draft.json> <new-package-folder> | probe-pair <video.mp4> <audio.wav> | recover <package-folder>";
+
 fn main() {
     if let Err(error) = run() {
         eprintln!("{error}");
@@ -11,6 +13,14 @@ fn main() {
 fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
+        [flag] if flag == "--help" || flag == "-h" || flag == "help" => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        [flag] if flag == "--version" || flag == "-V" => {
+            println!("demostrike-cli {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         [command, demo_path] if command == "probe-demo" || command == "probe-grenades" => {
             let path = Path::new(demo_path);
             demostrike::demo_import::validate_demo_file(path)?;
@@ -160,7 +170,7 @@ fn run() -> Result<(), String> {
         [command, rest @ ..] if command == "export-dcn-handoff" => {
             run_export_dcn_handoff(rest)
         }
-        _ => Err("usage: demostrike-cli probe-demo <demo.dem> | import-demo <demo.dem> <matches.sqlite> | plan-capture <matches.sqlite> <event-id> <new-request.json> | preflight-capture <request.json> <cs2.exe> <HLAE.exe> <ffmpeg.exe> <ffprobe.exe> | stage-pov-pilot/stage-event-pilot <request.json> <cs2.exe> <HLAE.exe> <ffmpeg.exe> <ffprobe.exe> <new-folder> | launch-pov-pilot/launch-event-pilot <manifest.json> | seal-capture <request.json> <reviewed-receipt.json> <new-package-folder> | import-capture-package <accepted-package-folder> <new-project.cstrike> | export-dcn-handoff (<database.sqlite> <handoff-config.json> <output-dir> | <handoff-config.json> | --config <handoff-config.json> [--db <db>] [--out <dir>] [--baseline-catalog <catalog.json>] [--vrf-cli <Source2Viewer-CLI.exe>] [--cs2-root <cs2-dir>] [--json]) | inspect-demo <demo.dem> | analyze <raw-demo-facts.json> | package <draft.json> <new-package-folder> | package-structural <draft.json> <new-package-folder> | probe-pair <video.mp4> <audio.wav> | recover <package-folder>".into()),
+        _ => Err(USAGE.into()),
     }
 }
 

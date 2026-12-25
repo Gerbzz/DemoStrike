@@ -524,3 +524,26 @@ fn export_dcn_handoff_cli_produces_validated_snapshot_manifests_and_path_b_catal
         assert_eq!(catalog.videos.len(), 2);
     }
 }
+
+#[test]
+fn cli_help_and_version_exit_cleanly() {
+    for flag in ["--help", "-h", "help"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_demostrike-cli"))
+            .arg(flag)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{flag} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("usage: demostrike-cli"));
+    }
+
+    let version = Command::new(env!("CARGO_BIN_EXE_demostrike-cli"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(version.status.success());
+    assert!(String::from_utf8_lossy(&version.stdout).contains("demostrike-cli "));
+}
