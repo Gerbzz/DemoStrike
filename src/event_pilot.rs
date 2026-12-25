@@ -113,7 +113,7 @@ fn angles(camera: [f64; 3], target: [f64; 3]) -> (f64, f64) {
     )
 }
 
-fn format_camera_command(position: [f64; 3], target: [f64; 3], fov: f64) -> String {
+pub fn format_camera_command(position: [f64; 3], target: [f64; 3], fov: f64) -> String {
     let (pitch, yaw) = angles(position, target);
     format!(
         "mirv_input camera; mirv_input position {:.3} {:.3} {:.3}; mirv_input angles {:.3} {:.3} 0; mirv_input fov {:.1}",
@@ -320,7 +320,7 @@ pub fn hud_setup_commands(role: &str, crosshair_mode: CrosshairMode) -> Vec<&'st
 
 /// Ensures a `cs2_video.txt` payload enforces 1920x1080 borderless windowed settings
 /// (`setting.nowindowborder = "1"`, Traps T-54 & T-59).
-fn resolve_video_cfg_contents(template_path: Option<&Path>) -> Result<String, String> {
+pub fn resolve_video_cfg_contents(template_path: Option<&Path>) -> Result<String, String> {
     let candidate = template_path
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("DEMOSTRIKE_CS2_VIDEO_TEMPLATE").map(PathBuf::from));

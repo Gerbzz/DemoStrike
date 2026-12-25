@@ -41,6 +41,21 @@ pub struct OwnedLaunch {
     pub environment: Vec<(OsString, OsString)>,
 }
 
+/// Launch configuration for running an external tool inside a Windows Job Object
+/// with stdout and stderr redirected cleanly to files.
+#[derive(Debug, Clone)]
+pub struct RedirectedJobLaunch {
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+    pub current_dir: PathBuf,
+    pub environment: Vec<(OsString, OsString)>,
+    pub stdout_path: PathBuf,
+    pub stderr_path: PathBuf,
+    pub mutex_name: Option<String>,
+    pub keep_awake: bool,
+    pub create_no_window: bool,
+}
+
 /// Computes a dynamic capture timeout scaled from the number of planned takes (Trap T-28).
 ///
 /// Examples:
@@ -204,6 +219,18 @@ pub fn run_owned_with_monitor(
     Err("owned media QC is supported on Windows only".into())
 }
 
+#[cfg(not(windows))]
+pub fn run_redirected_in_job(
+    _launch: RedirectedJobLaunch,
+    _cancel: &AtomicBool,
+    _timeout: Duration,
+    _label: &str,
+    _progress: impl FnMut(String),
+    _monitor: impl FnMut() -> Result<Option<String>, String>,
+) -> Result<u32, String> {
+    Err("owned Windows Job Object execution is supported on Windows only".into())
+}
+
 #[cfg(windows)]
 pub fn run_owned(
     launch: OwnedLaunch,
@@ -235,11 +262,84 @@ pub fn run_owned_with_monitor(
     timeout: Duration,
     label: &str,
     mut progress: impl FnMut(String),
-    mut monitor: impl FnMut() -> Result<Option<String>, String>,
+    monitor: impl FnMut() -> Result<Option<String>, String>,
 ) -> Result<(), String> {
+    let spec = JobExecutionSpec {
+        program: launch.program,
+        args: launch.args,
+        current_dir: launch.current_dir,
+        environment: launch.environment,
+        mutex_name: Some("Local\\DemoStrikeOfflineCapture_v1".to_string()),
+        keep_awake: true,
+        create_no_window: false,
+        std_io: None,
+    };
+    let exit_code = run_in_job_core(spec, cancel, timeout, label, &mut progress, monitor)?;
+    if exit_code != 0 {
+        return Err(format!(
+            "{label} process exited with code {exit_code}; inspect its diagnostics"
+        ));
+    }
+    progress(format!(
+        "{label} process exited. Outputs remain unreviewed until a person inspects motion, POV, and audio."
+    ));
+    Ok(())
+}
+
+/// Runs an external tool inside an owned Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`),
+/// redirecting stdout and stderr to explicit files and returning the process exit code.
+#[cfg(windows)]
+pub fn run_redirected_in_job(
+    launch: RedirectedJobLaunch,
+    cancel: &AtomicBool,
+    timeout: Duration,
+    label: &str,
+    mut progress: impl FnMut(String),
+    monitor: impl FnMut() -> Result<Option<String>, String>,
+) -> Result<u32, String> {
+    let spec = JobExecutionSpec {
+        program: launch.program,
+        args: launch.args,
+        current_dir: launch.current_dir,
+        environment: launch.environment,
+        mutex_name: launch.mutex_name,
+        keep_awake: launch.keep_awake,
+        create_no_window: launch.create_no_window,
+        std_io: Some((launch.stdout_path, launch.stderr_path)),
+    };
+    run_in_job_core(spec, cancel, timeout, label, &mut progress, monitor)
+}
+
+#[cfg(windows)]
+struct JobExecutionSpec {
+    program: PathBuf,
+    args: Vec<OsString>,
+    current_dir: PathBuf,
+    environment: Vec<(OsString, OsString)>,
+    mutex_name: Option<String>,
+    keep_awake: bool,
+    create_no_window: bool,
+    std_io: Option<(PathBuf, PathBuf)>,
+}
+
+#[cfg(windows)]
+fn run_in_job_core(
+    launch: JobExecutionSpec,
+    cancel: &AtomicBool,
+    timeout: Duration,
+    label: &str,
+    progress: &mut dyn FnMut(String),
+    mut monitor: impl FnMut() -> Result<Option<String>, String>,
+) -> Result<u32, String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{
-        CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+        CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, WAIT_ABANDONED,
+        WAIT_OBJECT_0, WAIT_TIMEOUT,
+    };
+    use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+    use windows_sys::Win32::Storage::FileSystem::{
+        CREATE_ALWAYS, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        OPEN_EXISTING,
     };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -248,9 +348,9 @@ pub fn run_owned_with_monitor(
         QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
     };
     use windows_sys::Win32::System::Threading::{
-        CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateMutexW, CreateProcessW,
-        GetExitCodeProcess, PROCESS_INFORMATION, ReleaseMutex, ResumeThread, STARTUPINFOW,
-        TerminateProcess, WaitForSingleObject,
+        CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateMutexW,
+        CreateProcessW, GetExitCodeProcess, PROCESS_INFORMATION, ReleaseMutex, ResumeThread,
+        STARTF_USESTDHANDLES, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
     };
 
     struct Handle(HANDLE);
@@ -296,6 +396,36 @@ pub fn run_owned_with_monitor(
         out.push(b'"' as u16);
         out
     }
+    fn open_inheritable_file(path: &std::ffi::OsStr, write: bool) -> Result<Handle, String> {
+        let wide_path = wide(path);
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: std::ptr::null_mut(),
+            bInheritHandle: 1,
+        };
+        let access = if write { GENERIC_WRITE } else { GENERIC_READ };
+        let disposition = if write { CREATE_ALWAYS } else { OPEN_EXISTING };
+        // SAFETY: `wide_path` is NUL-terminated and `sa` lives for the call duration.
+        let raw = unsafe {
+            CreateFileW(
+                wide_path.as_ptr(),
+                access,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                &sa,
+                disposition,
+                FILE_ATTRIBUTE_NORMAL,
+                std::ptr::null_mut(),
+            )
+        };
+        if raw == INVALID_HANDLE_VALUE || raw.is_null() {
+            return Err(format!(
+                "cannot open redirected stdio file {}: {}",
+                Path::new(path).display(),
+                std::io::Error::last_os_error()
+            ));
+        }
+        Ok(Handle(raw))
+    }
 
     if cancel.load(Ordering::Relaxed) {
         return Err("capture canceled before launch".into());
@@ -310,31 +440,39 @@ pub fn run_owned_with_monitor(
         return Err("capture executable or working directory is missing".into());
     }
 
-    let mutex_name = wide(std::ffi::OsStr::new("Local\\DemoStrikeOfflineCapture_v1"));
-    // SAFETY: a null security descriptor uses the current process defaults.
-    let mutex = Handle(unsafe { CreateMutexW(std::ptr::null(), 0, mutex_name.as_ptr()) });
-    if mutex.0.is_null() {
-        return Err(format!(
-            "cannot create capture lock: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    // A second window cannot launch another pilot between preflight and spawn.
-    let acquired = unsafe { WaitForSingleObject(mutex.0, 0) };
-    if acquired == WAIT_TIMEOUT {
-        return Err("another DemoStrike offline capture is already active".into());
-    }
-    if acquired != WAIT_OBJECT_0 && acquired != WAIT_ABANDONED {
-        return Err(format!(
-            "cannot acquire capture lock: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    let _capture_mutex = CaptureMutex(mutex);
+    let _capture_mutex = if let Some(mutex_label) = launch.mutex_name.as_deref() {
+        let mutex_name = wide(std::ffi::OsStr::new(mutex_label));
+        // SAFETY: a null security descriptor uses the current process defaults.
+        let mutex = Handle(unsafe { CreateMutexW(std::ptr::null(), 0, mutex_name.as_ptr()) });
+        if mutex.0.is_null() {
+            return Err(format!(
+                "cannot create capture lock: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        // A second window cannot launch another pilot between preflight and spawn.
+        let acquired = unsafe { WaitForSingleObject(mutex.0, 0) };
+        if acquired == WAIT_TIMEOUT {
+            return Err("another DemoStrike offline capture is already active".into());
+        }
+        if acquired != WAIT_OBJECT_0 && acquired != WAIT_ABANDONED {
+            return Err(format!(
+                "cannot acquire capture lock: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        Some(CaptureMutex(mutex))
+    } else {
+        None
+    };
 
     // Trap T-60: Keep Windows system and display awake for long multi-throw capture batches;
     // released automatically in Drop across normal exit, cancel, timeout, or monitor error.
-    let _keep_awake = crate::config_guard::KeepAwakeGuard::acquire()?;
+    let _keep_awake = if launch.keep_awake {
+        Some(crate::config_guard::KeepAwakeGuard::acquire()?)
+    } else {
+        None
+    };
 
     let program = wide(launch.program.as_os_str());
     let cwd = wide(launch.current_dir.as_os_str());
@@ -380,6 +518,23 @@ pub fn run_owned_with_monitor(
     }
     block.push(0);
 
+    let stdio_handles = if let Some((stdout_path, stderr_path)) = launch.std_io.as_ref() {
+        if let Some(parent) = stdout_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create stdout directory: {e}"))?;
+        }
+        if let Some(parent) = stderr_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create stderr directory: {e}"))?;
+        }
+        let stdin_h = open_inheritable_file(std::ffi::OsStr::new("NUL"), false)?;
+        let stdout_h = open_inheritable_file(stdout_path.as_os_str(), true)?;
+        let stderr_h = open_inheritable_file(stderr_path.as_os_str(), true)?;
+        Some((stdin_h, stdout_h, stderr_h))
+    } else {
+        None
+    };
+
     // SAFETY: null security attributes and name are valid; the returned handle
     // is immediately placed in an RAII wrapper.
     let job = Handle(unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) });
@@ -408,6 +563,19 @@ pub fn run_owned_with_monitor(
     }
     let mut startup = STARTUPINFOW::default();
     startup.cb = std::mem::size_of_val(&startup) as u32;
+    let inherit_handles = if let Some((ref stdin_h, ref stdout_h, ref stderr_h)) = stdio_handles {
+        startup.dwFlags |= STARTF_USESTDHANDLES;
+        startup.hStdInput = stdin_h.0;
+        startup.hStdOutput = stdout_h.0;
+        startup.hStdError = stderr_h.0;
+        1
+    } else {
+        0
+    };
+    let mut creation_flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT;
+    if launch.create_no_window {
+        creation_flags |= CREATE_NO_WINDOW;
+    }
     let mut pi = PROCESS_INFORMATION::default();
     // SAFETY: all wide buffers are NUL terminated, command_line is mutable,
     // and process/thread handles are closed below on every path.
@@ -417,8 +585,8 @@ pub fn run_owned_with_monitor(
             command_line.as_mut_ptr(),
             std::ptr::null(),
             std::ptr::null(),
-            0,
-            CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
+            inherit_handles,
+            creation_flags,
             block.as_ptr().cast(),
             cwd.as_ptr(),
             &startup,
@@ -431,6 +599,9 @@ pub fn run_owned_with_monitor(
             std::io::Error::last_os_error()
         ));
     }
+    // Close our duplicates of redirected stdio handles immediately once the child inherited them.
+    drop(stdio_handles);
+
     let process = Handle(pi.hProcess);
     let thread = Handle(pi.hThread);
     // No game code runs before the process is assigned. An assignment failure
@@ -510,19 +681,11 @@ pub fn run_owned_with_monitor(
             let mut launcher_code = 0_u32;
             if unsafe { GetExitCodeProcess(process.0, &mut launcher_code) } == 0 {
                 return Err(format!(
-                    "cannot read HLAE launcher exit code: {}",
+                    "cannot read launcher exit code: {}",
                     std::io::Error::last_os_error()
                 ));
             }
-            if launcher_code != 0 {
-                return Err(format!(
-                    "{label} process exited with code {launcher_code}; inspect its diagnostics"
-                ));
-            }
-            progress(format!(
-                "{label} process exited. Outputs remain unreviewed until a person inspects motion, POV, and audio."
-            ));
-            return Ok(());
+            return Ok(launcher_code);
         }
         std::thread::sleep(poll_interval);
     }
@@ -736,6 +899,52 @@ mod tests {
             "unexpected watchdog error: {err}"
         );
         assert!(started.elapsed() < Duration::from_secs(6));
+        assert_eq!(active_keep_awake_count(), awake_before);
+    }
+
+    #[test]
+    fn redirected_job_captures_stdout_stderr_and_exit_code_without_keep_awake() {
+        let _serial = OWNED_PROCESS_TEST.lock().unwrap();
+        let awake_before = active_keep_awake_count();
+        let dir = tempfile::TempDir::new().unwrap();
+        let stdout_path = dir.path().join("stdout.txt");
+        let stderr_path = dir.path().join("stderr.txt");
+
+        let windows = PathBuf::from(std::env::var_os("SystemRoot").expect("Windows root"));
+        let powershell = windows.join("System32/WindowsPowerShell/v1.0/powershell.exe");
+        let launch = RedirectedJobLaunch {
+            current_dir: powershell.parent().unwrap().to_path_buf(),
+            program: powershell,
+            args: [
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Write-Output 'job-stdout-ok'; [Console]::Error.WriteLine('job-stderr-ok'); exit 0",
+            ]
+            .into_iter()
+            .map(OsString::from)
+            .collect(),
+            environment: Vec::new(),
+            stdout_path: stdout_path.clone(),
+            stderr_path: stderr_path.clone(),
+            mutex_name: Some("Local\\DemoStrikeJobRedirectTest_v1".into()),
+            keep_awake: false,
+            create_no_window: true,
+        };
+        let exit_code = run_redirected_in_job(
+            launch,
+            &AtomicBool::new(false),
+            Duration::from_secs(15),
+            "Redirected Job Test",
+            |_| {},
+            || Ok(None),
+        )
+        .unwrap();
+        assert_eq!(exit_code, 0);
+        let out = fs::read_to_string(&stdout_path).unwrap();
+        let err = fs::read_to_string(&stderr_path).unwrap();
+        assert!(out.contains("job-stdout-ok"), "stdout: {out:?}");
+        assert!(err.contains("job-stderr-ok"), "stderr: {err:?}");
         assert_eq!(active_keep_awake_count(), awake_before);
     }
 }

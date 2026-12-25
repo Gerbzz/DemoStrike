@@ -36,6 +36,18 @@ use std::time::{Duration, Instant};
 const MIN_FREE_BYTES: u64 = 20 * 1024 * 1024 * 1024;
 const MAX_INPUT_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const DIAGNOSTIC_LIMIT: u64 = 8 * 1024 * 1024;
+/// Batch `runtime-console.log` ceiling (256 MiB) replacing the old 16 MiB single-throw limit
+/// that rejected 71-throw / 213-take batch sessions (Wave 5A / Trap T-28).
+pub const MAX_BATCH_CONSOLE_LOG_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_SCALED_BATCH_CONSOLE_LOG_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Computes the allowed `runtime-console.log` cap for `planned_take_count` takes.
+pub fn console_log_limit_for_takes(planned_take_count: usize) -> u64 {
+    let scaled = u64::try_from(planned_take_count)
+        .unwrap_or(u64::MAX)
+        .saturating_mul(2 * 1024 * 1024);
+    scaled.clamp(MAX_BATCH_CONSOLE_LOG_BYTES, MAX_SCALED_BATCH_CONSOLE_LOG_BYTES)
+}
 const OUTPUT_ALLOWANCE: u64 = 512 * 1024 * 1024;
 const TARGET_FPS: f64 = 60.0;
 const MIN_MEAN_AUDIO_DB: f64 = -60.0;
@@ -267,8 +279,19 @@ fn sha256_file(path: &Path) -> Result<String, String> {
 
 /// Parses `DEMOSTRIKE_OBSERVE` markers for `role` from `runtime-console.log` (Trap T-08).
 pub fn parse_observed_take_ticks(console: &str, role: &str) -> Result<ObservedTakeTicks, String> {
+    parse_observed_take_ticks_for_event(console, None, role)
+}
+
+/// Parses `DEMOSTRIKE_OBSERVE` markers for an optional `event_id` and `role` from a single-throw
+/// or multi-throw batch `runtime-console.log` (Trap T-08 / Wave 5A).
+pub fn parse_observed_take_ticks_for_event(
+    console: &str,
+    event_id: Option<i64>,
+    role: &str,
+) -> Result<ObservedTakeTicks, String> {
     let mut by_kind: HashMap<String, i64> = HashMap::new();
     let role_prefix = format!("DEMOSTRIKE_OBSERVE role={role} ");
+    let expected_event = event_id.map(|id| id.to_string());
     for line in console.lines() {
         let Some((_, tail)) = line.split_once(&role_prefix) else {
             continue;
@@ -277,6 +300,11 @@ pub fn parse_observed_take_ticks(console: &str, role: &str) -> Result<ObservedTa
             .split_whitespace()
             .filter_map(|token| token.split_once('='))
             .collect();
+        if let Some(ref want_id) = expected_event {
+            if fields.get("eventId").copied() != Some(want_id.as_str()) {
+                continue;
+            }
+        }
         let Some(kind) = fields.get("kind").copied() else {
             continue;
         };
@@ -492,8 +520,8 @@ pub fn plan_qc(
     {
         return Err("pilot manifest points to a different runtime console".into());
     }
-    if bounded_size(&console, "runtime console")? > 16 * 1024 * 1024 {
-        return Err("runtime console exceeds 16 MiB".into());
+    if bounded_size(&console, "runtime console")? > MAX_BATCH_CONSOLE_LOG_BYTES {
+        return Err("runtime console exceeds 256 MiB".into());
     }
     let review_root = pilot_root.join(review_name);
     if review_root.exists() {
@@ -1822,5 +1850,28 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn parses_batch_event_id_markers_and_scales_console_log_limit_for_71_throws() {
+        let limit_71 = console_log_limit_for_takes(71 * 3);
+        assert!(limit_71 > 16 * 1024 * 1024);
+        assert!(limit_71 >= MAX_BATCH_CONSOLE_LOG_BYTES);
+
+        let console = "\
+            DEMOSTRIKE_OBSERVE role=player_pov kind=record_start_command eventId=1001 tick=400 recordStartTick=400\n\
+            DEMOSTRIKE_OBSERVE role=player_pov kind=record_end_command eventId=1001 tick=650\n\
+            DEMOSTRIKE_OBSERVE role=player_pov kind=record_end_callback eventId=1001 tick=650\n\
+            DEMOSTRIKE_OBSERVE role=player_pov kind=record_start_command eventId=1002 tick=1200 recordStartTick=1200\n\
+            DEMOSTRIKE_OBSERVE role=player_pov kind=record_end_command eventId=1002 tick=1490\n\
+            DEMOSTRIKE_OBSERVE role=player_pov kind=record_end_callback eventId=1002 tick=1490\n";
+
+        let ev1 = parse_observed_take_ticks_for_event(console, Some(1001), "player_pov").unwrap();
+        assert_eq!(ev1.record_start_tick, 400);
+        assert_eq!(ev1.record_end_tick, 650);
+
+        let ev2 = parse_observed_take_ticks_for_event(console, Some(1002), "player_pov").unwrap();
+        assert_eq!(ev2.record_start_tick, 1200);
+        assert_eq!(ev2.record_end_tick, 1490);
     }
 }

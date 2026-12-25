@@ -1,7 +1,9 @@
 pub mod analysis;
 pub mod db;
 pub mod demo_import;
+pub mod demo_upgrade;
 pub mod capture_request;
+pub mod capture_queue;
 pub mod edit_handoff;
 pub mod film_assembler;
 pub mod filmstrike_locator;
@@ -10,6 +12,7 @@ pub mod capture_receipt;
 pub mod capture_qc;
 pub mod capture_preflight;
 pub mod capture_pilot;
+pub mod cs2_fallback;
 pub mod event_pilot;
 pub mod owned_capture;
 pub mod native_grenade_parser;

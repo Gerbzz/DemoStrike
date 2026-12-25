@@ -1,20 +1,36 @@
 param(
     [Parameter(Mandatory=$true)][string]$SourceRoot,
-    [string]$DestinationRoot = (Join-Path $PSScriptRoot 'capture-runtime')
+    [string]$DestinationRoot = (Join-Path $PSScriptRoot 'capture-runtime'),
+    [ValidateSet('1.40.8.8', '1.41.2.9', '1.41.4.1', '1.41.6.7')]
+    [string]$Cs2Version = '1.41.6.7',
+    [string]$HlaeVersion
 )
 
 $ErrorActionPreference = 'Stop'
-$sourceCs2 = Join-Path $SourceRoot 'cs2-1.41.6.7'
-$sourceHlae = Join-Path $SourceRoot 'hlae-2.190.2'
-$targetCs2 = Join-Path $DestinationRoot 'cs2-1.41.6.7'
-$targetHlae = Join-Path $DestinationRoot 'hlae-2.190.2'
+$ArchivalPairs = @{
+    '1.40.8.8' = '2.185.4'
+    '1.41.2.9' = '2.188.0'
+    '1.41.4.1' = '2.189.7'
+    '1.41.6.7' = '2.190.2'
+}
+$expectedHlae = $ArchivalPairs[$Cs2Version]
+if ([string]::IsNullOrWhiteSpace($HlaeVersion)) {
+    $HlaeVersion = $expectedHlae
+} elseif ($HlaeVersion -ne $expectedHlae) {
+    throw "Unsupported D3 pair cs2-$Cs2Version + hlae-$HlaeVersion (expected hlae-$expectedHlae)."
+}
+
+$sourceCs2 = Join-Path $SourceRoot "cs2-$Cs2Version"
+$sourceHlae = Join-Path $SourceRoot "hlae-$HlaeVersion"
+$targetCs2 = Join-Path $DestinationRoot "cs2-$Cs2Version"
+$targetHlae = Join-Path $DestinationRoot "hlae-$HlaeVersion"
 $destinationFull = [IO.Path]::GetFullPath($DestinationRoot)
 $ownedFull = [IO.Path]::GetFullPath($PSScriptRoot)
 if (-not $destinationFull.StartsWith($ownedFull + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Capture runtime must stay within the DemoStrike directory.'
 }
-if (-not (Test-Path -LiteralPath (Join-Path $sourceCs2 'game\bin\win64\cs2.exe'))) { throw 'Historical CS2 is missing.' }
-if (-not (Test-Path -LiteralPath (Join-Path $sourceHlae 'portable\HLAE.exe'))) { throw 'Historical HLAE is missing.' }
+if (-not (Test-Path -LiteralPath (Join-Path $sourceCs2 'game\bin\win64\cs2.exe'))) { throw "Historical CS2 ($Cs2Version) is missing." }
+if (-not (Test-Path -LiteralPath (Join-Path $sourceHlae 'portable\HLAE.exe'))) { throw "Historical HLAE ($HlaeVersion) is missing." }
 if (Test-Path -LiteralPath $DestinationRoot) { throw 'Capture runtime destination already exists; refusing partial overwrite.' }
 $sourceGame = Join-Path $sourceCs2 'game'
 $files = @(Get-ChildItem -LiteralPath $sourceGame -Recurse -File | Where-Object {
@@ -27,8 +43,12 @@ if ($freeBytes -lt ($copiedBytes + $hlaeBytes + 5GB)) { throw 'Insufficient free
 
 New-Item -ItemType Directory -Path $DestinationRoot -ErrorAction Stop | Out-Null
 New-Item -ItemType Directory -Path $targetCs2 -ErrorAction Stop | Out-Null
-Copy-Item -LiteralPath (Join-Path $sourceCs2 'daily-cs-nades-runtime-manifest.json') -Destination $targetCs2 -ErrorAction Stop
-Copy-Item -LiteralPath (Join-Path $sourceCs2 'installscript.vdf') -Destination $targetCs2 -ErrorAction Stop
+foreach ($metaFile in @('daily-cs-nades-runtime-manifest.json', 'installscript.vdf')) {
+    $metaSrc = Join-Path $sourceCs2 $metaFile
+    if (Test-Path -LiteralPath $metaSrc) {
+        Copy-Item -LiteralPath $metaSrc -Destination $targetCs2 -ErrorAction Stop
+    }
+}
 $linked = 0; $copied = 0
 foreach ($file in $files) {
     $relative = $file.FullName.Substring($sourceCs2.Length + 1)
@@ -45,7 +65,9 @@ foreach ($file in $files) {
 }
 Copy-Item -LiteralPath $sourceHlae -Destination $targetHlae -Recurse -ErrorAction Stop
 $result = [ordered]@{
-    version = 1
+    version = 2
+    cs2Version = $Cs2Version
+    hlaeVersion = $HlaeVersion
     sourceCs2 = $sourceCs2
     sourceHlae = $sourceHlae
     targetCs2 = $targetCs2

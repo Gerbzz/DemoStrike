@@ -622,6 +622,7 @@ dependencies = [
  "filmcraft-format",
  "filmcraft-project",
  "filmcraft-time",
+ "image",
  "log",
  "rusqlite",
  "serde",
