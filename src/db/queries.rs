@@ -1,8 +1,13 @@
 //! All SQL lives here. Commands call these; nothing else touches the DB.
 
+use crate::analysis::packed_positions::{
+    decode_player_positions, pack_match_grenade_positions, pack_match_player_positions,
+    PackedGrenadeTrack, PackedPlayerTrack,
+};
 use crate::analysis::{AnalyzedMatch, AnalyzedRound};
 use crate::domain::*;
 use crate::error::{AppError, AppResult};
+use crate::parser::raw::RawPosition;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row};
 use std::collections::{HashMap, HashSet};
 
@@ -57,6 +62,10 @@ mod viewer_observation_round_tests {
             end_reason: None,
             team_a_side: None,
             team_b_side: None,
+            team_a_score: None,
+            team_b_score: None,
+            team_a_economy_type: None,
+            team_b_economy_type: None,
             ct_equip_value: None,
             t_equip_value: None,
         }
@@ -326,8 +335,9 @@ pub fn insert_match_with_source_hash(
 
         let mut stmt = tx.prepare(
             "INSERT INTO rounds (match_id, round_number, start_tick, freeze_end_tick, end_tick,
-                                 winner, end_reason, ct_equip_value, t_equip_value, team_a_side, team_b_side)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                                 winner, end_reason, ct_equip_value, t_equip_value, team_a_side, team_b_side,
+                                 team_a_score, team_b_score, team_a_economy_type, team_b_economy_type)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         )?;
         for r in &m.rounds {
             check_cancel()?;
@@ -342,7 +352,11 @@ pub fn insert_match_with_source_hash(
                 r.ct_equip_value,
                 r.t_equip_value,
                 r.team_a_side,
-                r.team_b_side
+                r.team_b_side,
+                r.team_a_score,
+                r.team_b_score,
+                r.team_a_economy_type,
+                r.team_b_economy_type
             ])?;
         }
 
@@ -430,15 +444,15 @@ pub fn insert_match_with_source_hash(
                 observer_slot, throw_tick, throw_time, throw_x, throw_y, throw_z,
                 detonate_tick, detonate_x, detonate_y, detonate_z,
                 land_x, land_y, land_z, trajectory, bounces,
-                blind_enemy_duration, blind_team_duration, enemies_blinded, teammates_blinded,
-                damage_enemy, damage_team, kills, flash_assists, nearby_players, round_winner,
+                blind_enemy_duration, blind_team_duration, enemies_blinded, enemies_flashed_facing,
+                teammates_blinded, damage_enemy, damage_team, kills, flash_assists, nearby_players, round_winner,
                 projectile_entity_id, blind_attribution_complete, damage_attribution_complete,
                 kill_attribution_complete, assist_attribution_complete,
                 stable_event_key, throw_pitch, throw_yaw, throw_vel_x, throw_vel_y, throw_vel_z,
                 throw_is_ducking, throw_is_airborne, throw_callout_id
              ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,
-                       ?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,
-                       ?38,?39,?40,?41,?42,?43,?44,?45,?46)",
+                       ?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,?38,
+                       ?39,?40,?41,?42,?43,?44,?45,?46,?47)",
         )?;
         let mut event_ids = Vec::with_capacity(m.events.len());
         for e in &m.events {
@@ -482,6 +496,7 @@ pub fn insert_match_with_source_hash(
                 e.blind_enemy_duration,
                 e.blind_team_duration,
                 e.enemies_blinded,
+                e.enemies_flashed_facing,
                 e.teammates_blinded,
                 e.damage_enemy,
                 e.damage_team,
@@ -529,6 +544,71 @@ pub fn insert_match_with_source_hash(
                 serde_json::to_string(&candidates)?
             ])?;
         }
+        let mut shots_stmt = tx.prepare(
+            "INSERT INTO shots (match_id, round_number, tick, shooter_steamid, weapon, fire_mode, x, y, z, pitch, yaw)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+        )?;
+        for s in &m.shots {
+            check_cancel()?;
+            shots_stmt.execute(params![
+                match_id,
+                s.round_number,
+                s.tick,
+                s.shooter_steamid,
+                s.weapon,
+                s.fire_mode,
+                s.x,
+                s.y,
+                s.z,
+                s.pitch,
+                s.yaw
+            ])?;
+        }
+
+        let mut buys_stmt = tx.prepare(
+            "INSERT OR REPLACE INTO grenade_buys (match_id, round_number, steamid, utility_type, count)
+             VALUES (?1,?2,?3,?4,?5)",
+        )?;
+        for b in &m.grenade_buys {
+            check_cancel()?;
+            buys_stmt.execute(params![
+                match_id,
+                b.round_number,
+                b.steamid,
+                b.utility_type,
+                b.count
+            ])?;
+        }
+
+        let mut stats_stmt = tx.prepare(
+            "INSERT OR REPLACE INTO player_match_stats (
+                match_id, steamid, stable_team, kills, deaths, assists, adr, kast, hs_pct,
+                opening_kills, opening_deaths, trade_kills, clutches_won,
+                avg_time_to_damage_ms, avg_time_to_kill_ms, rating_version, rating_value
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+        )?;
+        for st in &m.player_match_stats {
+            check_cancel()?;
+            stats_stmt.execute(params![
+                match_id,
+                st.steamid,
+                st.stable_team,
+                st.kills,
+                st.deaths,
+                st.assists,
+                st.adr,
+                st.kast,
+                st.hs_pct,
+                st.opening_kills,
+                st.opening_deaths,
+                st.trade_kills,
+                st.clutches_won,
+                st.avg_time_to_damage_ms,
+                st.avg_time_to_kill_ms,
+                st.rating_version,
+                st.rating_value
+            ])?;
+        }
     }
 
     if m.position_stream_available {
@@ -572,76 +652,145 @@ pub fn insert_match_with_source_hash(
                 [match_id],
             )?;
         }
-        let mut player_rows = 0_i64;
-        {
-            let mut insert = tx.prepare(
-                "INSERT OR REPLACE INTO viewer_player_positions
-                (match_id,round_number,tick,steamid,name,side,x,y,z,is_alive,health,yaw)
-                VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
-            )?;
-            for position in &m.viewer_positions {
-                check_cancel()?;
-                let (Some(tick), Some(steamid), Some(name), Some(x), Some(y), Some(z)) = (
-                    position.tick,
-                    position.steamid.as_deref(),
-                    position.name.as_deref(),
-                    position.x,
-                    position.y,
-                    position.z,
-                ) else {
-                    continue;
-                };
-                let Some(round_number) = round_at(tick) else {
-                    continue;
-                };
-                insert.execute(params![
-                    match_id,
-                    round_number,
-                    tick,
-                    steamid,
-                    name,
-                    position.team,
-                    x,
-                    y,
-                    z,
-                    position.is_alive,
-                    position.health,
-                    position.yaw
-                ])?;
-                player_rows += 1;
-            }
-        }
-        {
-            let mut insert = tx.prepare("INSERT OR REPLACE INTO viewer_grenade_positions
-                (match_id,round_number,tick,trajectory_index,entity_id,grenade_type,thrower_steamid,x,y,z)
-                VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)")?;
-            for (index, trajectory) in m.viewer_trajectories.iter().enumerate() {
-                for point in &trajectory.points {
+        let use_packed_blobs = matches!(
+            parser_capability,
+            "native-full-v3" | "cs-demo-analyzer-v1"
+        );
+        if use_packed_blobs {
+            let player_tracks =
+                pack_match_player_positions(&m.viewer_positions, &m.rounds).map_err(AppError::Parse)?;
+            let grenade_tracks =
+                pack_match_grenade_positions(&m.viewer_trajectories, &m.rounds)
+                    .map_err(AppError::Parse)?;
+            {
+                let mut insert = tx.prepare(
+                    "INSERT OR REPLACE INTO packed_player_positions (
+                        match_id, round_number, steamid, name, format_version, sample_count,
+                        ticks_blob, x_blob, y_blob, z_blob, yaw_blob, flags_blob,
+                        state_ticks_blob, state_blob
+                     ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+                )?;
+                for track in &player_tracks {
                     check_cancel()?;
-                    let tick = point[0] as i64;
-                    let Some(round_number) = viewer_observation_round(&m.rounds, tick) else {
+                    insert.execute(params![
+                        match_id,
+                        track.round_number,
+                        track.steamid,
+                        track.name,
+                        track.format_version,
+                        track.sample_count,
+                        track.ticks_blob,
+                        track.x_blob,
+                        track.y_blob,
+                        track.z_blob,
+                        track.yaw_blob,
+                        track.flags_blob,
+                        track.state_ticks_blob,
+                        track.state_blob
+                    ])?;
+                }
+            }
+            {
+                let mut insert = tx.prepare(
+                    "INSERT OR REPLACE INTO packed_grenade_positions (
+                        match_id, round_number, trajectory_index, entity_id, grenade_type,
+                        thrower_steamid, format_version, sample_count, ticks_blob, xyz_blob
+                     ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+                )?;
+                for track in &grenade_tracks {
+                    check_cancel()?;
+                    insert.execute(params![
+                        match_id,
+                        track.round_number,
+                        track.trajectory_index,
+                        track.entity_id,
+                        track.grenade_type,
+                        track.thrower_steamid,
+                        track.format_version,
+                        track.sample_count,
+                        track.ticks_blob,
+                        track.xyz_blob
+                    ])?;
+                }
+            }
+            if !player_tracks.is_empty() {
+                tx.execute(
+                    "UPDATE matches SET viewer_position_version=2 WHERE id=?1",
+                    [match_id],
+                )?;
+            }
+        } else {
+            let mut player_rows = 0_i64;
+            {
+                let mut insert = tx.prepare(
+                    "INSERT OR REPLACE INTO viewer_player_positions
+                    (match_id,round_number,tick,steamid,name,side,x,y,z,is_alive,health,yaw)
+                    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+                )?;
+                for position in &m.viewer_positions {
+                    check_cancel()?;
+                    let (Some(tick), Some(steamid), Some(name), Some(x), Some(y), Some(z)) = (
+                        position.tick,
+                        position.steamid.as_deref(),
+                        position.name.as_deref(),
+                        position.x,
+                        position.y,
+                        position.z,
+                    ) else {
+                        continue;
+                    };
+                    let Some(round_number) = round_at(tick) else {
                         continue;
                     };
                     insert.execute(params![
                         match_id,
                         round_number,
                         tick,
-                        index as i64,
-                        trajectory.entity_id,
-                        trajectory.grenade_type,
-                        trajectory.steamid,
-                        point[1],
-                        point[2],
-                        point[3]
+                        steamid,
+                        name,
+                        position.team,
+                        x,
+                        y,
+                        z,
+                        position.is_alive,
+                        position.health,
+                        position.yaw
                     ])?;
+                    player_rows += 1;
                 }
             }
-        }
-        if player_rows > 0 {
-            tx.execute(
-                "UPDATE matches SET viewer_position_version=1 WHERE id=?1",
-                [match_id],
-            )?;
+            {
+                let mut insert = tx.prepare("INSERT OR REPLACE INTO viewer_grenade_positions
+                    (match_id,round_number,tick,trajectory_index,entity_id,grenade_type,thrower_steamid,x,y,z)
+                    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)")?;
+                for (index, trajectory) in m.viewer_trajectories.iter().enumerate() {
+                    for point in &trajectory.points {
+                        check_cancel()?;
+                        let tick = point[0] as i64;
+                        let Some(round_number) = viewer_observation_round(&m.rounds, tick) else {
+                            continue;
+                        };
+                        insert.execute(params![
+                            match_id,
+                            round_number,
+                            tick,
+                            index as i64,
+                            trajectory.entity_id,
+                            trajectory.grenade_type,
+                            trajectory.steamid,
+                            point[1],
+                            point[2],
+                            point[3]
+                        ])?;
+                    }
+                }
+            }
+            if player_rows > 0 {
+                tx.execute(
+                    "UPDATE matches SET viewer_position_version=1 WHERE id=?1",
+                    [match_id],
+                )?;
+            }
         }
     }
 
@@ -957,7 +1106,8 @@ pub fn get_event_detail(conn: &Connection, event_id: i64) -> AppResult<UtilityEv
                 r.end_reason, r.ct_equip_value, r.t_equip_value, m.tick_rate,
                 m.file_path, e.observer_slot, e.stable_event_key,
                 e.throw_pitch, e.throw_yaw, e.throw_vel_x, e.throw_vel_y, e.throw_vel_z,
-                e.throw_is_ducking, e.throw_is_airborne, e.throw_callout_id, e.landing_callout_id
+                e.throw_is_ducking, e.throw_is_airborne, e.throw_callout_id, e.landing_callout_id,
+                v.enemies_flashed_facing
          FROM utility_events e
          JOIN matches m ON m.id = e.match_id
          JOIN utility_events_supported v ON v.id = e.id
@@ -989,6 +1139,7 @@ pub fn get_event_detail(conn: &Connection, event_id: i64) -> AppResult<UtilityEv
                 bounces: serde_json::from_str(&bounces).unwrap_or_default(),
                 blind_team_duration: row.get(34)?,
                 enemies_blinded: row.get(35)?,
+                enemies_flashed_facing: row.get(56)?,
                 teammates_blinded: row.get(36)?,
                 damage_team: row.get(37)?,
                 flash_assists: row.get(38)?,
@@ -1398,6 +1549,217 @@ pub fn render_job_status(conn: &Connection, job_id: i64) -> AppResult<String> {
     .map_err(|_| AppError::NotFound(format!("render job {job_id}")))
 }
 
+// ---------------------------------------------------------------- Wave 4A analytics & packed positions
+
+pub fn query_player_match_stats(
+    conn: &Connection,
+    match_id: i64,
+) -> AppResult<Vec<PlayerMatchStatsRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT match_id, steamid, stable_team, kills, deaths, assists, adr, kast, hs_pct,
+                opening_kills, opening_deaths, trade_kills, clutches_won,
+                avg_time_to_damage_ms, avg_time_to_kill_ms, rating_version, rating_value
+         FROM player_match_stats
+         WHERE match_id = ?1
+         ORDER BY COALESCE(rating_value, -1.0) DESC, COALESCE(kills, 0) DESC, steamid ASC",
+    )?;
+    let rows = stmt
+        .query_map(params![match_id], |row| {
+            Ok(PlayerMatchStatsRow {
+                match_id: row.get(0)?,
+                steamid: row.get(1)?,
+                stable_team: row.get(2)?,
+                kills: row.get(3)?,
+                deaths: row.get(4)?,
+                assists: row.get(5)?,
+                adr: row.get(6)?,
+                kast: row.get(7)?,
+                hs_pct: row.get(8)?,
+                opening_kills: row.get(9)?,
+                opening_deaths: row.get(10)?,
+                trade_kills: row.get(11)?,
+                clutches_won: row.get(12)?,
+                avg_time_to_damage_ms: row.get(13)?,
+                avg_time_to_kill_ms: row.get(14)?,
+                rating_version: row.get(15)?,
+                rating_value: row.get(16)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+pub fn query_grenade_buys(conn: &Connection, match_id: i64) -> AppResult<Vec<GrenadeBuyRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT match_id, round_number, steamid, utility_type, count
+         FROM grenade_buys
+         WHERE match_id = ?1
+         ORDER BY round_number, steamid, utility_type",
+    )?;
+    let rows = stmt
+        .query_map(params![match_id], |row| {
+            Ok(GrenadeBuyRow {
+                match_id: row.get(0)?,
+                round_number: row.get(1)?,
+                steamid: row.get(2)?,
+                utility_type: row.get(3)?,
+                count: row.get(4)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+pub fn query_shots(
+    conn: &Connection,
+    match_id: i64,
+    round_number: Option<i64>,
+) -> AppResult<Vec<ShotRow>> {
+    let sql = if round_number.is_some() {
+        "SELECT match_id, round_number, tick, shooter_steamid, weapon, fire_mode, x, y, z, pitch, yaw
+         FROM shots WHERE match_id = ?1 AND round_number = ?2 ORDER BY tick, rowid"
+    } else {
+        "SELECT match_id, round_number, tick, shooter_steamid, weapon, fire_mode, x, y, z, pitch, yaw
+         FROM shots WHERE match_id = ?1 ORDER BY round_number, tick, rowid"
+    };
+    let mut stmt = conn.prepare(sql)?;
+    let map_row = |row: &Row| {
+        Ok(ShotRow {
+            match_id: row.get(0)?,
+            round_number: row.get(1)?,
+            tick: row.get(2)?,
+            shooter_steamid: row.get(3)?,
+            weapon: row.get(4)?,
+            fire_mode: row.get(5)?,
+            x: row.get(6)?,
+            y: row.get(7)?,
+            z: row.get(8)?,
+            pitch: row.get(9)?,
+            yaw: row.get(10)?,
+        })
+    };
+    let rows = match round_number {
+        Some(round) => stmt
+            .query_map(params![match_id, round], map_row)?
+            .collect::<Result<Vec<_>, _>>()?,
+        None => stmt
+            .query_map(params![match_id], map_row)?
+            .collect::<Result<Vec<_>, _>>()?,
+    };
+    Ok(rows)
+}
+
+pub fn query_packed_player_positions(
+    conn: &Connection,
+    match_id: i64,
+    round_number: i64,
+) -> AppResult<Vec<PackedPlayerTrack>> {
+    let mut stmt = conn.prepare(
+        "SELECT round_number, steamid, name, format_version, sample_count,
+                ticks_blob, x_blob, y_blob, z_blob, yaw_blob, flags_blob,
+                state_ticks_blob, state_blob
+         FROM packed_player_positions
+         WHERE match_id = ?1 AND round_number = ?2
+         ORDER BY steamid",
+    )?;
+    let rows = stmt
+        .query_map(params![match_id, round_number], |row| {
+            Ok(PackedPlayerTrack {
+                round_number: row.get(0)?,
+                steamid: row.get(1)?,
+                name: row.get(2)?,
+                format_version: row.get(3)?,
+                sample_count: row.get(4)?,
+                ticks_blob: row.get(5)?,
+                x_blob: row.get(6)?,
+                y_blob: row.get(7)?,
+                z_blob: row.get(8)?,
+                yaw_blob: row.get(9)?,
+                flags_blob: row.get(10)?,
+                state_ticks_blob: row.get(11)?,
+                state_blob: row.get(12)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+pub fn query_packed_grenade_positions(
+    conn: &Connection,
+    match_id: i64,
+    round_number: i64,
+) -> AppResult<Vec<PackedGrenadeTrack>> {
+    let mut stmt = conn.prepare(
+        "SELECT round_number, trajectory_index, entity_id, grenade_type, thrower_steamid,
+                format_version, sample_count, ticks_blob, xyz_blob
+         FROM packed_grenade_positions
+         WHERE match_id = ?1 AND round_number = ?2
+         ORDER BY trajectory_index",
+    )?;
+    let rows = stmt
+        .query_map(params![match_id, round_number], |row| {
+            Ok(PackedGrenadeTrack {
+                round_number: row.get(0)?,
+                trajectory_index: row.get(1)?,
+                entity_id: row.get(2)?,
+                grenade_type: row.get(3)?,
+                thrower_steamid: row.get(4)?,
+                format_version: row.get(5)?,
+                sample_count: row.get(6)?,
+                ticks_blob: row.get(7)?,
+                xyz_blob: row.get(8)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// Load decoded per-tick player positions for a round, preferring v13 packed BLOBs
+/// and transparently falling back to legacy v10 `viewer_player_positions` rows.
+pub fn load_round_viewer_positions(
+    conn: &Connection,
+    match_id: i64,
+    round_number: i64,
+) -> AppResult<Vec<RawPosition>> {
+    let tracks = query_packed_player_positions(conn, match_id, round_number)?;
+    if !tracks.is_empty() {
+        let mut all = Vec::new();
+        for track in &tracks {
+            let decoded = decode_player_positions(track).map_err(AppError::Parse)?;
+            all.extend(decoded);
+        }
+        all.sort_by(|a, b| {
+            (a.tick.unwrap_or(0), a.steamid.as_deref().unwrap_or(""))
+                .cmp(&(b.tick.unwrap_or(0), b.steamid.as_deref().unwrap_or("")))
+        });
+        return Ok(all);
+    }
+
+    let mut stmt = conn.prepare(
+        "SELECT tick, steamid, name, side, x, y, z, is_alive, health, yaw
+         FROM viewer_player_positions
+         WHERE match_id = ?1 AND round_number = ?2
+         ORDER BY tick, steamid",
+    )?;
+    let rows = stmt
+        .query_map(params![match_id, round_number], |row| {
+            Ok(RawPosition {
+                tick: Some(row.get(0)?),
+                steamid: Some(row.get(1)?),
+                name: Some(row.get(2)?),
+                team: row.get(3)?,
+                x: Some(row.get(4)?),
+                y: Some(row.get(5)?),
+                z: Some(row.get(6)?),
+                is_alive: row.get::<_, Option<i64>>(7)?.map(|v| v != 0),
+                health: row.get(8)?,
+                yaw: row.get(9)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1423,6 +1785,10 @@ mod tests {
                 end_reason: Some("ct_win_elimination".into()),
                 team_a_side: None,
                 team_b_side: None,
+                team_a_score: None,
+                team_b_score: None,
+                team_a_economy_type: None,
+                team_b_economy_type: None,
                 ct_equip_value: Some(4000),
                 t_equip_value: Some(3000),
             }],
@@ -1465,6 +1831,7 @@ mod tests {
                 blind_enemy_duration: 0.0,
                 blind_team_duration: 0.0,
                 enemies_blinded: 0,
+                enemies_flashed_facing: None,
                 teammates_blinded: 0,
                 damage_enemy: 0,
                 damage_team: 0,
@@ -1495,6 +1862,9 @@ mod tests {
             position_stream_available: false,
             viewer_positions: vec![],
             viewer_trajectories: vec![],
+            shots: vec![],
+            grenade_buys: vec![],
+            player_match_stats: vec![],
             score_ct: 13,
             score_t: 7,
         }
@@ -2045,5 +2415,148 @@ mod tests {
         assert_eq!(job.status, "failed");
         assert_eq!(job.progress, 0.625);
         assert_eq!(job.error.as_deref(), Some("encoder failed"));
+    }
+
+    #[test]
+    fn native_full_v3_persists_packed_blobs_stats_shots_buys_and_supports_capture_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let demo_path = dir.path().join("v3.dem");
+        let db_path = dir.path().join("demostrike.sqlite");
+        std::fs::write(&demo_path, b"PBDEMS2\0native-v3-fixture").unwrap();
+        let (demo_hash, _) = crate::capture_request::hash_source(&demo_path).unwrap();
+
+        let mut analyzed = sample_match();
+        analyzed.events[0].utility_type = UtilityType::Flash;
+        analyzed.events[0].enemies_blinded = 2;
+        analyzed.events[0].enemies_flashed_facing = Some(1);
+        analyzed.rounds[0].team_a_side = Some("CT".into());
+        analyzed.rounds[0].team_b_side = Some("T".into());
+        analyzed.rounds[0].team_a_score = Some(1);
+        analyzed.rounds[0].team_b_score = Some(0);
+        analyzed.rounds[0].team_a_economy_type = Some("pistol".into());
+        analyzed.rounds[0].team_b_economy_type = Some("pistol".into());
+        analyzed.position_stream_available = true;
+        analyzed.viewer_positions = vec![
+            RawPosition {
+                tick: Some(1000),
+                steamid: Some("s1".into()),
+                name: Some("alice".into()),
+                team: Some("CT".into()),
+                x: Some(123.45),
+                y: Some(-678.90),
+                z: Some(64.0),
+                is_alive: Some(true),
+                health: Some(100),
+                yaw: Some(90.25),
+            },
+            RawPosition {
+                tick: Some(3000),
+                steamid: Some("s1".into()),
+                name: Some("alice".into()),
+                team: Some("CT".into()),
+                x: Some(200.0),
+                y: Some(-500.0),
+                z: Some(64.0),
+                is_alive: Some(true),
+                health: Some(82),
+                yaw: Some(45.5),
+            },
+        ];
+        analyzed.viewer_trajectories = vec![RawTrajectory {
+            entity_id: 1,
+            grenade_type: Some("CFlashbangProjectile".into()),
+            steamid: Some("s1".into()),
+            name: Some("alice".into()),
+            points: vec![[3000.0, 0.0, 0.0, 0.0], [3200.0, 100.0, 50.0, 0.0]],
+        }];
+        analyzed.shots = vec![crate::analysis::AnalyzedShot {
+            round_number: 1,
+            tick: 2500,
+            shooter_steamid: "s1".into(),
+            weapon: "glock".into(),
+            fire_mode: 1,
+            x: Some(10.0),
+            y: Some(20.0),
+            z: Some(64.0),
+            pitch: Some(-1.5),
+            yaw: Some(90.0),
+        }];
+        analyzed.grenade_buys = vec![crate::analysis::AnalyzedGrenadeBuy {
+            round_number: 1,
+            steamid: "s1".into(),
+            utility_type: "flash".into(),
+            count: 2,
+        }];
+        analyzed.player_match_stats = vec![crate::analysis::AnalyzedPlayerMatchStats {
+            steamid: "s1".into(),
+            stable_team: Some("A".into()),
+            kills: Some(2),
+            deaths: 1,
+            assists: Some(1),
+            adr: Some(87.0),
+            kast: Some(100.0),
+            hs_pct: Some(50.0),
+            opening_kills: 1,
+            opening_deaths: 0,
+            trade_kills: 0,
+            clutches_won: 0,
+            avg_time_to_damage_ms: None,
+            avg_time_to_kill_ms: None,
+            rating_version: Some(crate::analysis::player_stats::RATING_VERSION_V1.into()),
+            rating_value: Some(1.42),
+        }];
+
+        let mut conn = crate::db::open(&db_path).unwrap();
+        let match_id = insert_match_with_source_hash(
+            &mut conn,
+            &demo_path.to_string_lossy(),
+            &analyzed,
+            ParserCapabilities::NativeFullV3.key(),
+            Some(&demo_hash),
+            || false,
+            || Ok(()),
+        )
+        .unwrap();
+
+        // Packed BLOBs populated (version=2), legacy row-per-tick tables remain empty
+        let pos_ver: Option<i64> = conn
+            .query_row(
+                "SELECT viewer_position_version FROM matches WHERE id=?1",
+                [match_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(pos_ver, Some(2));
+        let legacy_rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM viewer_player_positions WHERE match_id=?1",
+                [match_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy_rows, 0);
+
+        let decoded = load_round_viewer_positions(&conn, match_id, 1).unwrap();
+        assert_eq!(decoded.len(), 2);
+        assert!((decoded[0].x.unwrap() - 123.45).abs() <= 0.01);
+        assert_eq!(decoded[1].health, Some(82));
+        assert_eq!(query_packed_grenade_positions(&conn, match_id, 1).unwrap().len(), 1);
+        assert_eq!(query_shots(&conn, match_id, Some(1)).unwrap()[0].fire_mode, 1);
+        assert_eq!(query_grenade_buys(&conn, match_id).unwrap()[0].count, 2);
+        let stats = query_player_match_stats(&conn, match_id).unwrap();
+        assert_eq!(stats.len(), 1);
+        assert_eq!(stats[0].rating_value, Some(1.42));
+
+        // Event detail exposes facing flash count and economy for native-full-v3
+        let event_id = query_events(&conn, &EventFilter::default()).unwrap()[0].id;
+        let detail = get_event_detail(&conn, event_id).unwrap();
+        assert_eq!(detail.enemies_flashed_facing, Some(1));
+        assert_eq!(detail.ct_equip_value, Some(4000));
+        drop(conn);
+
+        // Trap T-37 / Wave 4 gate: capture request builds cleanly from native-full-v3 match
+        let req = crate::capture_request::build_capture_request(&db_path, event_id).unwrap();
+        assert_eq!(req.match_id, match_id);
+        assert_eq!(req.event_id, event_id);
     }
 }

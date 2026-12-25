@@ -20,7 +20,7 @@ fn public_demo_import_is_transactional_and_persistent() {
     let parser = NativeGrenadeParser;
 
     let imported = import_demo(&demo, &db, &parser, &ImportControl::new(), |_| {}).unwrap();
-    assert_eq!(imported.capabilities.key(), "native-combat-full-v2");
+    assert_eq!(imported.capabilities.key(), "native-full-v3");
     // Frozen expectations from the pinned public recording, measured by the
     // real native probe rather than the synthetic JSON fixture.
     assert_eq!(imported.analyzed.events.len(), 150);

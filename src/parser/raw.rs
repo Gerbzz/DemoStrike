@@ -62,6 +62,15 @@ pub struct RawDemo {
     /// Native frame-end player stream. Reference facts and older imports omit it.
     #[serde(default)]
     pub position_stream_available: bool,
+    /// Non-warmup firearm shots with optional fire mode and shooter pose (Wave 4A).
+    #[serde(default)]
+    pub shots: Vec<RawShot>,
+    /// Non-warmup grenade purchases observed via `item_purchase` (Wave 4A).
+    #[serde(default)]
+    pub grenade_buys: Vec<RawGrenadeBuy>,
+    /// Optional Tier-2 precomputed player stats overrides (e.g. TTD/TTK from cs-demo-analyzer).
+    #[serde(default)]
+    pub player_match_stats_overrides: Vec<RawPlayerMatchStatsOverride>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -184,6 +193,18 @@ pub struct RawBlind {
     pub victim_team: Option<String>,
     pub duration: f64,
     pub entity_id: Option<i64>,
+    /// Victim eye position & look angles on the `player_blind` tick for
+    /// scoreboard-accurate `is_flashed_facing_flashbang` calculation (Wave 4A).
+    #[serde(default)]
+    pub victim_x: Option<f64>,
+    #[serde(default)]
+    pub victim_y: Option<f64>,
+    #[serde(default)]
+    pub victim_z: Option<f64>,
+    #[serde(default)]
+    pub victim_pitch: Option<f64>,
+    #[serde(default)]
+    pub victim_yaw: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -250,6 +271,8 @@ pub struct RawCombatDeath {
     pub victim_team: Option<String>,
     pub assister_steamid: Option<String>,
     pub assister_team: Option<String>,
+    #[serde(default)]
+    pub headshot: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -282,6 +305,58 @@ pub struct RawEconomy {
     pub team: Option<String>,
     pub equip_value: i64,
     pub balance: i64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RawShot {
+    pub tick: i64,
+    pub round: i64,
+    pub shooter_steamid: String,
+    pub weapon: String,
+    /// CS2 `CSWeaponMode` (`0` = primary, `1` = secondary/burst, `-1` = unknown).
+    #[serde(default = "default_unknown_fire_mode")]
+    pub fire_mode: i32,
+    #[serde(default)]
+    pub x: Option<f64>,
+    #[serde(default)]
+    pub y: Option<f64>,
+    #[serde(default)]
+    pub z: Option<f64>,
+    #[serde(default)]
+    pub pitch: Option<f64>,
+    #[serde(default)]
+    pub yaw: Option<f64>,
+}
+
+fn default_unknown_fire_mode() -> i32 {
+    -1
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RawGrenadeBuy {
+    pub tick: i64,
+    pub round: i64,
+    pub steamid: String,
+    pub utility_type: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RawPlayerMatchStatsOverride {
+    pub steamid: String,
+    pub stable_team: Option<String>,
+    pub kills: Option<i64>,
+    pub deaths: Option<i64>,
+    pub assists: Option<i64>,
+    pub adr: Option<f64>,
+    pub kast: Option<f64>,
+    pub hs_pct: Option<f64>,
+    pub avg_time_to_damage_ms: Option<f64>,
+    pub avg_time_to_kill_ms: Option<f64>,
+    pub rating_version: Option<String>,
+    pub rating_value: Option<f64>,
 }
 
 #[cfg(test)]

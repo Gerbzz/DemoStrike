@@ -14,6 +14,8 @@ pub enum ParserCapabilities {
     NativeCombatFullV2,
     #[serde(rename = "native-full-v3")]
     NativeFullV3,
+    #[serde(rename = "cs-demo-analyzer-v1")]
+    CsDemoAnalyzerV1,
     #[serde(rename = "test-synthetic-combat-v1")]
     TestSyntheticCombatV1,
 }
@@ -26,6 +28,7 @@ impl ParserCapabilities {
             Self::NativeCombatFlashV1 => "native-combat-flash-v1",
             Self::NativeCombatFullV2 => "native-combat-full-v2",
             Self::NativeFullV3 => "native-full-v3",
+            Self::CsDemoAnalyzerV1 => "cs-demo-analyzer-v1",
             Self::TestSyntheticCombatV1 => "test-synthetic-combat-v1",
         }
     }
@@ -36,6 +39,7 @@ impl ParserCapabilities {
             "native-combat-flash-v1" => Some(Self::NativeCombatFlashV1),
             "native-combat-full-v2" => Some(Self::NativeCombatFullV2),
             "native-full-v3" => Some(Self::NativeFullV3),
+            "cs-demo-analyzer-v1" => Some(Self::CsDemoAnalyzerV1),
             "test-synthetic-combat-v1" => Some(Self::TestSyntheticCombatV1),
             _ => None,
         }
@@ -47,14 +51,21 @@ impl ParserCapabilities {
                 | Self::NativeCombatFlashV1
                 | Self::NativeCombatFullV2
                 | Self::NativeFullV3
+                | Self::CsDemoAnalyzerV1
                 | Self::TestSyntheticCombatV1
         )
     }
     pub fn supports_economy(self) -> bool {
-        matches!(self, Self::ReferenceRawFacts | Self::NativeFullV3)
+        matches!(
+            self,
+            Self::ReferenceRawFacts | Self::NativeFullV3 | Self::CsDemoAnalyzerV1
+        )
     }
     pub fn is_native(self) -> bool {
-        !matches!(self, Self::ReferenceRawFacts | Self::TestSyntheticCombatV1)
+        !matches!(
+            self,
+            Self::ReferenceRawFacts | Self::CsDemoAnalyzerV1 | Self::TestSyntheticCombatV1
+        )
     }
 }
 
@@ -201,6 +212,7 @@ pub struct UtilityEventDetail {
     pub bounces: Vec<TrajPoint>,
     pub blind_team_duration: Option<f64>,
     pub enemies_blinded: Option<i64>,
+    pub enemies_flashed_facing: Option<i64>,
     pub teammates_blinded: Option<i64>,
     pub damage_team: Option<i64>,
     pub flash_assists: Option<i64>,
@@ -328,4 +340,52 @@ pub struct MapInfo {
     pub name: String,
     pub radar_path: Option<String>,
     pub maps_dir: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerMatchStatsRow {
+    pub match_id: i64,
+    pub steamid: String,
+    pub stable_team: Option<String>,
+    pub kills: Option<i64>,
+    pub deaths: Option<i64>,
+    pub assists: Option<i64>,
+    pub adr: Option<f64>,
+    pub kast: Option<f64>,
+    pub hs_pct: Option<f64>,
+    pub opening_kills: Option<i64>,
+    pub opening_deaths: Option<i64>,
+    pub trade_kills: Option<i64>,
+    pub clutches_won: Option<i64>,
+    pub avg_time_to_damage_ms: Option<f64>,
+    pub avg_time_to_kill_ms: Option<f64>,
+    pub rating_version: Option<String>,
+    pub rating_value: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrenadeBuyRow {
+    pub match_id: i64,
+    pub round_number: i64,
+    pub steamid: String,
+    pub utility_type: String,
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShotRow {
+    pub match_id: i64,
+    pub round_number: i64,
+    pub tick: i64,
+    pub shooter_steamid: String,
+    pub weapon: String,
+    pub fire_mode: i32,
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    pub z: Option<f64>,
+    pub pitch: Option<f64>,
+    pub yaw: Option<f64>,
 }

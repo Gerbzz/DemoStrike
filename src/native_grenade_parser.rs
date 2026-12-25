@@ -1,4 +1,6 @@
-//! Versioned CS2 native facts parser. Economy and capture facts are unsupported.
+//! Versioned CS2 native-full-v3 parser (ADR-4 / Wave 4A).
+//! Decodes rounds, grenades, combat, freeze-end economy, grenade buys, shots
+//! with fire mode, victim blind pose, and uncapped compact player positions.
 use crate::demo_import::{DemoFactsParser, ImportControl, ParserCapabilities};
 use crate::parser::raw::*;
 use source2_demo::prelude::*;
@@ -9,7 +11,106 @@ use std::io::{BufReader, Read};
 use std::path::Path;
 
 pub const PARSER_PROVENANCE: &str = "crates.io source2-demo 0.5.11, cs2 feature";
-const MAX_VIEWER_POSITIONS: usize = 2_000_000;
+
+const COMPACT_FLAG_ALIVE_KNOWN: u8 = 1 << 0;
+const COMPACT_FLAG_ALIVE_VALUE: u8 = 1 << 1;
+const COMPACT_FLAG_YAW_KNOWN: u8 = 1 << 2;
+const COMPACT_FLAG_HEALTH_KNOWN: u8 = 1 << 3;
+const COMPACT_SIDE_SHIFT: u8 = 4;
+const COMPACT_SIDE_CT: u8 = 1;
+const COMPACT_SIDE_T: u8 = 2;
+
+/// Zero-allocation in-memory player frame sample (24 bytes) eliminating the
+/// legacy 2M-row `MAX_VIEWER_POSITIONS` cap on 30+ round / overtime demos.
+#[derive(Debug, Clone, Copy)]
+struct CompactPlayerSample {
+    tick: u32,
+    player_idx: u16,
+    health: i16,
+    x: f32,
+    y: f32,
+    z: f32,
+    yaw: f32,
+    flags: u8,
+}
+
+impl CompactPlayerSample {
+    fn new(
+        tick: u32,
+        player_idx: u16,
+        side: &str,
+        x: f64,
+        y: f64,
+        z: f64,
+        is_alive: Option<bool>,
+        health: Option<i64>,
+        yaw: Option<f64>,
+    ) -> Self {
+        let mut flags = 0_u8;
+        if let Some(alive) = is_alive {
+            flags |= COMPACT_FLAG_ALIVE_KNOWN;
+            if alive {
+                flags |= COMPACT_FLAG_ALIVE_VALUE;
+            }
+        }
+        let health_i16 = match health {
+            Some(h) => {
+                flags |= COMPACT_FLAG_HEALTH_KNOWN;
+                h.clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16
+            }
+            None => 0,
+        };
+        let yaw_f32 = match yaw.filter(|v| v.is_finite()) {
+            Some(v) => {
+                flags |= COMPACT_FLAG_YAW_KNOWN;
+                v as f32
+            }
+            None => 0.0,
+        };
+        let side_code = match side {
+            "CT" => COMPACT_SIDE_CT,
+            "T" | "TERRORIST" => COMPACT_SIDE_T,
+            _ => 0,
+        };
+        flags |= side_code << COMPACT_SIDE_SHIFT;
+        Self {
+            tick,
+            player_idx,
+            health: health_i16,
+            x: x as f32,
+            y: y as f32,
+            z: z as f32,
+            yaw: yaw_f32,
+            flags,
+        }
+    }
+
+    fn into_raw_position(self, identities: &[(String, String)]) -> RawPosition {
+        let (steamid, name) = &identities[usize::from(self.player_idx)];
+        let is_alive = ((self.flags & COMPACT_FLAG_ALIVE_KNOWN) != 0)
+            .then_some((self.flags & COMPACT_FLAG_ALIVE_VALUE) != 0);
+        let health = ((self.flags & COMPACT_FLAG_HEALTH_KNOWN) != 0)
+            .then_some(i64::from(self.health));
+        let yaw = ((self.flags & COMPACT_FLAG_YAW_KNOWN) != 0).then_some(f64::from(self.yaw));
+        let team = match (self.flags >> COMPACT_SIDE_SHIFT) & 0b11 {
+            COMPACT_SIDE_CT => Some("CT".to_owned()),
+            COMPACT_SIDE_T => Some("TERRORIST".to_owned()),
+            _ => None,
+        };
+        RawPosition {
+            tick: Some(i64::from(self.tick)),
+            steamid: Some(steamid.clone()),
+            name: Some(name.clone()),
+            team,
+            x: Some(f64::from(self.x)),
+            y: Some(f64::from(self.y)),
+            z: Some(f64::from(self.z)),
+            is_alive,
+            health,
+            yaw,
+        }
+    }
+}
 
 pub struct NativeGrenadeParser;
 
@@ -41,7 +142,7 @@ fn validate_format(path: &Path, control: &ImportControl) -> Result<(), String> {
 
 impl DemoFactsParser for NativeGrenadeParser {
     fn capabilities(&self) -> ParserCapabilities {
-        ParserCapabilities::NativeCombatFullV2
+        ParserCapabilities::NativeFullV3
     }
 
     fn parse(&self, path: &Path, control: &ImportControl) -> Result<RawDemo, String> {
@@ -97,20 +198,15 @@ fn parse_demo(path: &Path, control: &ImportControl) -> Result<RawDemo, String> {
     if std::env::var_os("DEMO_POSITION_DIAGNOSTICS").is_some() {
         eprintln!(
             "POSITION_TRACE player_samples={} first={:?} last={:?} projectile_paths={} projectile_samples={}",
-            state.positions.len(),
-            state.positions.first(),
-            state.positions.last(),
+            state.compact_positions.len(),
+            state.compact_positions.first(),
+            state.compact_positions.last(),
             state.trajectories.len(),
             state
                 .trajectories
                 .iter()
                 .map(|path| path.points.len())
                 .sum::<usize>()
-        );
-        eprintln!(
-            "POSITION_TRACE bounded_stream_truncated={} attribution_samples={}",
-            state.position_stream_truncated,
-            state.attribution_positions.len()
         );
     }
     if !state.errors.is_empty() {
@@ -136,6 +232,12 @@ fn parse_demo(path: &Path, control: &ImportControl) -> Result<RawDemo, String> {
     let trajectories = state.trajectories.clone();
     let points: usize = trajectories.iter().map(|t| t.points.len()).sum();
     validate_coverage(&state, &map_name, &trajectories, points)?;
+    let positions: Vec<RawPosition> = state
+        .compact_positions
+        .iter()
+        .map(|sample| sample.into_raw_position(&state.position_identities))
+        .collect();
+    let position_stream_available = !positions.is_empty();
     Ok(RawDemo {
         version: 1,
         header: RawHeader {
@@ -167,13 +269,12 @@ fn parse_demo(path: &Path, control: &ImportControl) -> Result<RawDemo, String> {
             valid_rows: points,
             skipped_rows: 0,
         },
-        economy: Vec::new(),
-        positions: if state.position_stream_truncated {
-            state.attribution_positions.clone()
-        } else {
-            state.positions.clone()
-        },
-        position_stream_available: !state.position_stream_truncated && !state.positions.is_empty(),
+        economy: state.economy.clone(),
+        positions,
+        position_stream_available,
+        shots: state.shots.clone(),
+        grenade_buys: state.grenade_buys.clone(),
+        player_match_stats_overrides: Vec::new(),
     })
 }
 
@@ -218,11 +319,10 @@ fn validate_coverage(
         t.points.iter().any(|p| p.iter().any(|v| !v.is_finite()))
             || t.points.windows(2).any(|w| w[0][0] > w[1][0])
     });
-    let invalid_positions = state.positions.iter().any(|p| {
-        [p.x, p.y, p.z]
-            .iter()
-            .any(|v| !v.is_some_and(f64::is_finite))
-    });
+    let invalid_positions = state
+        .compact_positions
+        .iter()
+        .any(|p| ![p.x, p.y, p.z].iter().all(|v| v.is_finite()));
     let invalid_releases = state.throws.iter().any(|t| {
         [t.x, t.y, t.z]
             .iter()
@@ -270,7 +370,7 @@ fn validate_coverage(
             state.throws.len(),
             trajectories.len(),
             state.detonations.len(),
-            state.positions.len(),
+            state.compact_positions.len(),
             invalid_points || invalid_positions || invalid_releases || invalid_detonations,
             unexplained_paths.join("; ")
         ));
@@ -735,27 +835,118 @@ fn alive_flag_from_field(value: Option<&FieldValue>) -> Option<bool> {
     }
 }
 
-fn record_position(
-    stream: &mut Vec<RawPosition>,
-    attribution: &mut Vec<RawPosition>,
-    truncated: &mut bool,
-    position: RawPosition,
-    detonation_tick: bool,
-    cap: usize,
-) {
-    if detonation_tick && position.is_alive == Some(true) {
-        attribution.push(position.clone());
-    }
-    if !*truncated {
-        if stream.len() < cap {
-            stream.push(position);
-        } else {
-            // Preserve previously supported utility attribution on a long
-            // match without retaining a misleading partial replay stream.
-            *stream = Vec::new();
-            *truncated = true;
+fn read_prop_i64(entity: &Entity, names: &[&str]) -> Option<i64> {
+    for name in names {
+        if let Ok(value) = entity.get_property(name) {
+            match value {
+                FieldValue::Signed32(v) => return Some(i64::from(*v)),
+                FieldValue::Unsigned32(v) => return Some(i64::from(*v)),
+                FieldValue::Unsigned16(v) => return Some(i64::from(*v)),
+                FieldValue::Signed16(v) => return Some(i64::from(*v)),
+                FieldValue::Unsigned8(v) => return Some(i64::from(*v)),
+                FieldValue::Signed8(v) => return Some(i64::from(*v)),
+                FieldValue::Signed64(v) => return Some(*v),
+                FieldValue::Unsigned64(v) => return i64::try_from(*v).ok(),
+                _ => {}
+            }
         }
     }
+    None
+}
+
+/// Map a CS2 `weapon_fire` / `item_purchase` weapon name to a normalized utility type.
+pub(crate) fn utility_type_from_weapon_name(weapon: &str) -> Option<&'static str> {
+    let lower = weapon.trim().to_ascii_lowercase();
+    let stripped = lower.strip_prefix("weapon_").unwrap_or(&lower);
+    match stripped {
+        "smokegrenade" => Some("smoke"),
+        "flashbang" => Some("flash"),
+        "hegrenade" => Some("he"),
+        "molotov" => Some("molotov"),
+        "incgrenade" => Some("incendiary"),
+        "decoy" => Some("decoy"),
+        _ => None,
+    }
+}
+
+/// Normalize a `weapon_fire` weapon string for the `shots` table, excluding
+/// grenades, C4, knives, and non-firearm items.
+pub(crate) fn normalize_shot_weapon(weapon: &str) -> Option<String> {
+    let lower = weapon.trim().to_ascii_lowercase();
+    let stripped = lower.strip_prefix("weapon_").unwrap_or(&lower);
+    if stripped.is_empty()
+        || utility_type_from_weapon_name(stripped).is_some()
+        || stripped == "c4"
+        || stripped.starts_with("knife")
+        || stripped.starts_with("bayonet")
+        || matches!(
+            stripped,
+            "fists"
+                | "melee"
+                | "axe"
+                | "hammer"
+                | "spanner"
+                | "breachcharge"
+                | "bumpmine"
+                | "tagrenade"
+                | "snowball"
+                | "healthshot"
+                | "shield"
+                | "zone_repulsor"
+        )
+    {
+        return None;
+    }
+    Some(stripped.to_owned())
+}
+
+/// Resolve CS2 weapon fire mode (`0` = primary, `1` = secondary/burst, `-1` = unknown).
+pub(crate) fn resolve_fire_mode(weapon_mode: Option<i32>, burst_mode: Option<bool>) -> i32 {
+    if let Some(mode) = weapon_mode.filter(|m| *m == 0 || *m == 1) {
+        mode
+    } else if burst_mode == Some(true) {
+        1
+    } else if burst_mode == Some(false) {
+        0
+    } else {
+        -1
+    }
+}
+
+fn active_weapon_fire_mode(ctx: &Context, pawn: &Entity) -> i32 {
+    let handle = match pawn
+        .get_property("m_pWeaponServices.m_hActiveWeapon")
+        .or_else(|_| pawn.get_property("m_hActiveWeapon"))
+    {
+        Ok(FieldValue::Unsigned32(v)) => *v,
+        _ => return -1,
+    };
+    let Some(weapon) = ctx.entities().iter().find(|e| e.handle() == handle) else {
+        return -1;
+    };
+    let mode = read_prop_i64(weapon, &["m_weaponMode"]).and_then(|v| i32::try_from(v).ok());
+    let burst = match weapon.get_property("m_bBurstMode") {
+        Ok(FieldValue::Boolean(b)) => Some(*b),
+        _ => None,
+    };
+    resolve_fire_mode(mode, burst)
+}
+
+fn pawn_eye_pose(pawn: &Entity) -> (Option<[f64; 3]>, Option<f64>, Option<f64>) {
+    let ducking = match pawn.get_property("m_fFlags") {
+        Ok(FieldValue::Unsigned32(flags)) => (flags & (1 << 1)) != 0,
+        Ok(FieldValue::Signed32(flags)) => (flags & (1 << 1)) != 0,
+        _ => false,
+    };
+    let eye_pos = origin(pawn).map(|[x, y, z]| [x, y, z + if ducking { 46.0 } else { 64.0 }]);
+    let (pitch, yaw) = match pawn.get_property("m_angEyeAngles") {
+        Ok(FieldValue::Vector3D(value)) => (
+            Some(f64::from(value[0])).filter(|v| v.is_finite()),
+            Some(f64::from(value[1])).filter(|v| v.is_finite()),
+        ),
+        _ => (None, None),
+    };
+    (eye_pos, pitch, yaw)
 }
 
 fn update_same_tick_deaths(dead_users: &mut BTreeSet<i32>, event: &str, user: i32) {
@@ -788,10 +979,12 @@ struct GrenadeObserver {
     trajectories: Vec<RawTrajectory>,
     active_projectiles: BTreeMap<u32, usize>,
     projectile_owners: BTreeMap<u32, (String, String)>,
-    positions: Vec<RawPosition>,
-    attribution_positions: Vec<RawPosition>,
-    detonation_ticks: BTreeSet<u32>,
-    position_stream_truncated: bool,
+    compact_positions: Vec<CompactPlayerSample>,
+    position_intern: BTreeMap<String, u16>,
+    position_identities: Vec<(String, String)>,
+    economy: Vec<RawEconomy>,
+    shots: Vec<RawShot>,
+    grenade_buys: Vec<RawGrenadeBuy>,
     bomb_defused_ticks: BTreeSet<u32>,
     bomb_exploded_ticks: BTreeSet<u32>,
     bomb_events: Vec<RawBombEvent>,
@@ -913,18 +1106,70 @@ impl GrenadeObserver {
                 }
             }
         }
+        if name == "item_purchase" && warmup(ctx) == Some(false) {
+            if let Some(utility) =
+                event_string(event, "weapon").and_then(utility_type_from_weapon_name)
+            {
+                if let (Some(round), Some((steam, player_name, _))) = (
+                    game_round(ctx),
+                    event_int(event, "userid")
+                        .and_then(|user| controller_by_user(ctx, user))
+                        .and_then(controller_identity),
+                ) {
+                    self.players.entry(steam.clone()).or_insert(RawPlayer {
+                        steamid: steam.clone(),
+                        name: player_name,
+                    });
+                    self.grenade_buys.push(RawGrenadeBuy {
+                        tick: i64::from(ctx.tick()),
+                        round,
+                        steamid: steam,
+                        utility_type: utility.into(),
+                    });
+                }
+            }
+        }
         let utility = match name {
-            "weapon_fire" => match event_string(event, "weapon") {
-                Some("weapon_smokegrenade") => Some("smoke"),
-                Some("weapon_flashbang") => Some("flash"),
-                Some("weapon_hegrenade") => Some("he"),
-                Some("weapon_molotov") => Some("molotov"),
-                Some("weapon_incgrenade") => Some("incendiary"),
-                Some("weapon_decoy") => Some("decoy"),
-                _ => None,
-            },
+            "weapon_fire" => event_string(event, "weapon").and_then(utility_type_from_weapon_name),
             _ => None,
         };
+        if name == "weapon_fire" && utility.is_none() && warmup(ctx) == Some(false) {
+            if let Some(weapon) = event_string(event, "weapon").and_then(normalize_shot_weapon) {
+                if let (Some(round), Some(user)) = (game_round(ctx), event_int(event, "userid")) {
+                    if let Some(controller) = controller_by_user(ctx, user) {
+                        if let Some((steam, player_name, _)) = controller_identity(controller) {
+                            self.players.entry(steam.clone()).or_insert(RawPlayer {
+                                steamid: steam.clone(),
+                                name: player_name,
+                            });
+                            let pawn = pawn_of(ctx, controller);
+                            let pos = pawn.and_then(origin);
+                            let (pitch, yaw) = pawn
+                                .map(|p| {
+                                    let (_, pitch, yaw) = pawn_eye_pose(p);
+                                    (pitch, yaw)
+                                })
+                                .unwrap_or((None, None));
+                            let fire_mode = pawn
+                                .map(|p| active_weapon_fire_mode(ctx, p))
+                                .unwrap_or(-1);
+                            self.shots.push(RawShot {
+                                tick: i64::from(ctx.tick()),
+                                round,
+                                shooter_steamid: steam,
+                                weapon,
+                                fire_mode,
+                                x: pos.map(|p| p[0]),
+                                y: pos.map(|p| p[1]),
+                                z: pos.map(|p| p[2]),
+                                pitch,
+                                yaw,
+                            });
+                        }
+                    }
+                }
+            }
+        }
         if let Some(utility) = utility {
             let fact = (|| {
                 let user = event_int(event, "userid")?;
@@ -1069,7 +1314,6 @@ impl GrenadeObserver {
                 ))
             })();
             if let Some((round, entity_id, x, y, z)) = fact {
-                self.detonation_ticks.insert(ctx.tick());
                 self.detonations.push(RawDetonation {
                     kind: kind.into(),
                     tick: Some(i64::from(ctx.tick())),
@@ -1217,6 +1461,7 @@ impl GrenadeObserver {
                             victim_team: Some(victim.2),
                             assister_steamid: assister.as_ref().map(|value| value.0.clone()),
                             assister_team: assister.as_ref().map(|value| value.2.clone()),
+                            headshot: event_bool(event, "headshot"),
                         });
                     }
                 } else {
@@ -1243,6 +1488,11 @@ impl GrenadeObserver {
                         if !duration.is_finite() || duration < 0.0 {
                             return None;
                         }
+                        let (eye_pos, victim_pitch, victim_yaw) = event_int(event, "userid")
+                            .and_then(|user| controller_by_user(ctx, user))
+                            .and_then(|controller| pawn_of(ctx, controller))
+                            .map(pawn_eye_pose)
+                            .unwrap_or((None, None, None));
                         Some(RawBlind {
                             tick: Some(i64::from(ctx.tick())),
                             round,
@@ -1253,6 +1503,11 @@ impl GrenadeObserver {
                             victim_team: Some(victim_team),
                             duration,
                             entity_id: event_int(event, "entityid").map(i64::from),
+                            victim_x: eye_pos.map(|p| p[0]),
+                            victim_y: eye_pos.map(|p| p[1]),
+                            victim_z: eye_pos.map(|p| p[2]),
+                            victim_pitch,
+                            victim_yaw,
                         })
                     })();
                     if let Some(fact) = fact {
@@ -1482,6 +1737,33 @@ impl GrenadeObserver {
                                         &identity,
                                         round,
                                     );
+                                    let equip_value = pawn_of(ctx, controller).and_then(|pawn| {
+                                        read_prop_i64(
+                                            pawn,
+                                            &[
+                                                "m_unCurrentEquipmentValue",
+                                                "m_unFreezetimeEndEquipmentValue",
+                                                "m_unRoundStartEquipmentValue",
+                                            ],
+                                        )
+                                    });
+                                    let balance = read_prop_i64(
+                                        controller,
+                                        &[
+                                            "m_pInGameMoneyServices.m_iAccount",
+                                            "m_iAccount",
+                                        ],
+                                    );
+                                    if let Some(equip_value) = equip_value {
+                                        self.economy.push(RawEconomy {
+                                            tick: Some(i64::from(ctx.tick())),
+                                            steamid: Some(identity.0),
+                                            name: Some(identity.1),
+                                            team: Some(identity.2),
+                                            equip_value,
+                                            balance: balance.unwrap_or(0),
+                                        });
+                                    }
                                 }
                             }
                         }
@@ -1590,14 +1872,9 @@ impl GrenadeObserver {
             .remove(&ctx.tick())
             .unwrap_or_default();
         // The upstream analyzer samples every completed frame after match
-        // start. Absolute demo ticks are retained; no invented interpolation
-        // enters the stored facts. Utility proximity later reads only the
-        // observed detonation ticks from this same stream.
-        let detonation_tick = self.detonation_ticks.contains(&ctx.tick());
-        if self.observed_match_start
-            && warmup(ctx) != Some(true)
-            && (!self.position_stream_truncated || detonation_tick)
-        {
+        // start. Compact per-sample storage eliminates the legacy 2M-row cap
+        // so 30+ round / overtime matches retain every frame without truncation.
+        if self.observed_match_start && warmup(ctx) != Some(true) {
             for controller in ctx
                 .entities()
                 .iter()
@@ -1635,26 +1912,26 @@ impl GrenadeObserver {
                     Ok(FieldValue::Vector3D(value)) => Some(f64::from(value[1])),
                     _ => None,
                 };
-                let position = RawPosition {
-                    tick: Some(i64::from(ctx.tick())),
-                    steamid: Some(steam),
-                    name: Some(name),
-                    team: Some(side),
-                    x: Some(x),
-                    y: Some(y),
-                    z: Some(z),
+                let player_idx = if let Some(&idx) = self.position_intern.get(&steam) {
+                    idx
+                } else if let Ok(idx) = u16::try_from(self.position_identities.len()) {
+                    self.position_identities.push((steam.clone(), name.clone()));
+                    self.position_intern.insert(steam, idx);
+                    idx
+                } else {
+                    continue;
+                };
+                self.compact_positions.push(CompactPlayerSample::new(
+                    ctx.tick(),
+                    player_idx,
+                    &side,
+                    x,
+                    y,
+                    z,
                     is_alive,
                     health,
                     yaw,
-                };
-                record_position(
-                    &mut self.positions,
-                    &mut self.attribution_positions,
-                    &mut self.position_stream_truncated,
-                    position,
-                    detonation_tick,
-                    MAX_VIEWER_POSITIONS,
-                );
+                ));
             }
         }
         Ok(())
@@ -2122,37 +2399,47 @@ mod round_tests {
     }
 
     #[test]
-    fn replay_cap_preserves_detonation_attribution_without_partial_stream() {
-        let mut stream = Vec::new();
-        let mut attribution = Vec::new();
-        let mut truncated = false;
-        for tick in 1..=4 {
-            let position = RawPosition {
-                tick: Some(tick),
-                steamid: Some("s1".into()),
-                name: Some("alice".into()),
-                team: Some("CT".into()),
-                x: Some(tick as f64),
-                y: Some(0.0),
-                z: Some(0.0),
-                is_alive: Some(true),
-                health: Some(100),
-                yaw: None,
-            };
-            record_position(
-                &mut stream,
-                &mut attribution,
-                &mut truncated,
-                position,
-                tick == 2 || tick == 4,
-                2,
-            );
-        }
-        assert!(truncated);
-        assert!(stream.is_empty());
-        assert_eq!(
-            attribution.iter().map(|p| p.tick).collect::<Vec<_>>(),
-            [Some(2), Some(4)]
+    fn compact_position_stream_has_no_2m_cap_and_roundtrips_player_samples() {
+        let identities = vec![("76561198000000001".to_owned(), "alice".to_owned())];
+        let sample = CompactPlayerSample::new(
+            12_345,
+            0,
+            "CT",
+            -1024.5,
+            512.25,
+            64.0,
+            Some(true),
+            Some(87),
+            Some(-135.5),
         );
+        let raw = sample.into_raw_position(&identities);
+        assert_eq!(raw.tick, Some(12_345));
+        assert_eq!(raw.steamid.as_deref(), Some("76561198000000001"));
+        assert_eq!(raw.name.as_deref(), Some("alice"));
+        assert_eq!(raw.team.as_deref(), Some("CT"));
+        assert_eq!(raw.is_alive, Some(true));
+        assert_eq!(raw.health, Some(87));
+        assert!((raw.yaw.unwrap() - (-135.5)).abs() < 1e-4);
+        assert!(std::mem::size_of::<CompactPlayerSample>() <= 24);
+    }
+
+    #[test]
+    fn shot_weapon_filter_utility_mapping_and_fire_mode_resolution() {
+        assert_eq!(utility_type_from_weapon_name("weapon_smokegrenade"), Some("smoke"));
+        assert_eq!(utility_type_from_weapon_name("incgrenade"), Some("incendiary"));
+        assert_eq!(utility_type_from_weapon_name("weapon_ak47"), None);
+
+        assert_eq!(normalize_shot_weapon("weapon_ak47").as_deref(), Some("ak47"));
+        assert_eq!(normalize_shot_weapon("weapon_usp_silencer").as_deref(), Some("usp_silencer"));
+        assert_eq!(normalize_shot_weapon("weapon_smokegrenade"), None);
+        assert_eq!(normalize_shot_weapon("weapon_knife_karambit"), None);
+        assert_eq!(normalize_shot_weapon("weapon_c4"), None);
+
+        assert_eq!(resolve_fire_mode(Some(0), None), 0);
+        assert_eq!(resolve_fire_mode(Some(1), Some(false)), 1);
+        assert_eq!(resolve_fire_mode(None, Some(true)), 1);
+        assert_eq!(resolve_fire_mode(None, Some(false)), 0);
+        assert_eq!(resolve_fire_mode(None, None), -1);
+        assert_eq!(NativeGrenadeParser.capabilities(), ParserCapabilities::NativeFullV3);
     }
 }

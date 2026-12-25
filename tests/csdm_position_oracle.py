@@ -8,13 +8,133 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import struct
+
+
+def _decode_delta_i64(blob: bytes, count: int) -> list[int]:
+    out: list[int] = []
+    idx = 0
+    prev = 0
+    n = len(blob)
+    for _ in range(count):
+        val = 0
+        shift = 0
+        while True:
+            b = blob[idx]
+            idx += 1
+            val |= (b & 0x7F) << shift
+            if (b & 0x80) == 0:
+                break
+            shift += 7
+        delta = (val >> 1) ^ -(val & 1)
+        prev += delta
+        out.append(prev)
+    return out
+
+
+def _load_player_rows(db: sqlite3.Connection) -> list[dict]:
+    ver_row = db.execute("SELECT viewer_position_version FROM matches LIMIT 1").fetchone()
+    if ver_row and ver_row[0] == 2:
+        tracks = db.execute(
+            """SELECT steamid, format_version, sample_count,
+                      ticks_blob, x_blob, y_blob, z_blob, yaw_blob,
+                      flags_blob, state_ticks_blob, state_blob
+               FROM packed_player_positions
+               ORDER BY round_number, steamid"""
+        ).fetchall()
+        out = []
+        for t in tracks:
+            assert t["format_version"] == 1, f"Unsupported packed player format {t['format_version']}"
+            count = t["sample_count"]
+            ticks = _decode_delta_i64(t["ticks_blob"], count)
+            xs = _decode_delta_i64(t["x_blob"], count)
+            ys = _decode_delta_i64(t["y_blob"], count)
+            zs = _decode_delta_i64(t["z_blob"], count)
+            yaws = _decode_delta_i64(t["yaw_blob"], count)
+            flags = t["flags_blob"]
+            state_blob = t["state_blob"]
+            state_count = len(state_blob) // 4
+            state_ticks = _decode_delta_i64(t["state_ticks_blob"], state_count)
+            states = []
+            for s_idx in range(state_count):
+                sf, _side, hp = struct.unpack_from("<BBh", state_blob, s_idx * 4)
+                st_alive = (1 if (sf & 2) else 0) if (sf & 1) else None
+                st_hp = hp if (sf & 8) else None
+                states.append((state_ticks[s_idx], st_alive, st_hp))
+            s_cur = 0
+            for i in range(count):
+                tk = ticks[i]
+                while s_cur + 1 < len(states) and states[s_cur + 1][0] <= tk:
+                    s_cur += 1
+                fl = flags[i]
+                alive = (1 if (fl & 2) else 0) if (fl & 1) else (states[s_cur][1] if states else None)
+                health = states[s_cur][2] if (fl & 8) and states else None
+                yaw = (yaws[i] / 100.0) if (fl & 4) else None
+                out.append({
+                    "tick": tk,
+                    "steamid": t["steamid"],
+                    "x": xs[i] / 256.0,
+                    "y": ys[i] / 256.0,
+                    "z": zs[i] / 256.0,
+                    "is_alive": alive,
+                    "health": health,
+                    "yaw": yaw,
+                })
+        out.sort(key=lambda r: (r["tick"], r["steamid"]))
+        return out
+    return [
+        dict(row)
+        for row in db.execute(
+            """SELECT tick, steamid, x, y, z, is_alive, health, yaw FROM viewer_player_positions
+               ORDER BY tick, steamid"""
+        ).fetchall()
+    ]
+
+
+def _load_grenade_rows(db: sqlite3.Connection) -> list[dict]:
+    ver_row = db.execute("SELECT viewer_position_version FROM matches LIMIT 1").fetchone()
+    if ver_row and ver_row[0] == 2:
+        tracks = db.execute(
+            """SELECT round_number, trajectory_index, entity_id, grenade_type,
+                      thrower_steamid, format_version, sample_count, ticks_blob, xyz_blob
+               FROM packed_grenade_positions
+               ORDER BY round_number, trajectory_index"""
+        ).fetchall()
+        out = []
+        for t in tracks:
+            assert t["format_version"] == 1, f"Unsupported packed grenade format {t['format_version']}"
+            count = t["sample_count"]
+            ticks = _decode_delta_i64(t["ticks_blob"], count)
+            xyz = t["xyz_blob"]
+            for i in range(count):
+                x, y, z = struct.unpack_from("<fff", xyz, i * 12)
+                out.append({
+                    "round_number": t["round_number"],
+                    "tick": ticks[i],
+                    "trajectory_index": t["trajectory_index"],
+                    "entity_id": t["entity_id"],
+                    "grenade_type": t["grenade_type"],
+                    "thrower_steamid": t["thrower_steamid"],
+                    "x": x,
+                    "y": y,
+                    "z": z,
+                })
+        out.sort(key=lambda r: (r["round_number"], r["tick"], r["trajectory_index"]))
+        return out
+    return [
+        dict(row)
+        for row in db.execute(
+            """SELECT round_number,tick,trajectory_index,entity_id,
+                      grenade_type,thrower_steamid,x,y,z FROM viewer_grenade_positions
+               ORDER BY round_number,tick,trajectory_index"""
+        ).fetchall()
+    ]
 
 
 root = Path(os.environ.get("ORACLE_RUN_ROOT", os.environ["RUNNER_TEMP"]))
 database = sqlite3.connect(root / "oracle-demostrike.sqlite")
 database.row_factory = sqlite3.Row
-rows = database.execute("""SELECT tick, steamid, x, y, z, is_alive, health, yaw FROM viewer_player_positions
-                           ORDER BY tick, steamid""").fetchall()
+rows = _load_player_rows(database)
 assert len(rows) > 1000, "Native frame stream is too sparse for viewer acceptance"
 stride = max(1, len(rows) // 600)
 native_rows = {(row["tick"], row["steamid"]): row for row in rows[::stride]}
@@ -82,9 +202,7 @@ with player_files[0].open(newline="", encoding="utf-8") as file:
                     player_attribute_samples["yawNeither"].append({"tick": key[0],
                         "nativeYaw": local["yaw"], "upstreamYaw": original})
 
-grenade_rows = database.execute("""SELECT round_number,tick,trajectory_index,entity_id,
-                                   grenade_type,thrower_steamid,x,y,z FROM viewer_grenade_positions
-                                   ORDER BY round_number,tick,trajectory_index""").fetchall()
+grenade_rows = _load_grenade_rows(database)
 assert grenade_rows, "Native projectile stream is absent"
 grenade_ticks = {row["tick"] for row in grenade_rows[::max(1, len(grenade_rows) // 300)]}
 grenade_file = [file for file in position_files if {"grenade id", "projectile id"} <= header(file)]

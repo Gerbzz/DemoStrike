@@ -17,10 +17,11 @@ fn run() -> Result<(), String> {
             let raw = demostrike::native_grenade_parser::NativeGrenadeParser
                 .parse(path, &demostrike::demo_import::ImportControl::new())?;
             let samples: usize = raw.trajectories.iter().map(|t| t.points.len()).sum();
-            println!("{}: {} releases, {} trajectories ({} samples), {} detonations, {} blinds, {} utility hurts, {} relevant deaths, {} total combat hurts, {} total combat deaths, {} nearby-player samples, {} round transitions; capability={} (economy unavailable)",
+            println!("{}: {} releases, {} trajectories ({} samples), {} detonations, {} blinds, {} utility hurts, {} relevant deaths, {} total combat hurts, {} total combat deaths, {} shots, {} grenade buys, {} economy snapshots, {} player position samples, {} round transitions; capability={}",
                 raw.header.map_name, raw.throws.len(), raw.trajectories.len(), samples,
                 raw.detonations.len(), raw.blinds.len(), raw.hurts.len(), raw.deaths.len(),
-                raw.combat_hurts.len(), raw.combat_deaths.len(), raw.positions.len(), raw.round_events.len(),
+                raw.combat_hurts.len(), raw.combat_deaths.len(), raw.shots.len(),
+                raw.grenade_buys.len(), raw.economy.len(), raw.positions.len(), raw.round_events.len(),
                 demostrike::native_grenade_parser::NativeGrenadeParser.capabilities().key());
             Ok(())
         }
@@ -30,7 +31,7 @@ fn run() -> Result<(), String> {
             let imported = demostrike::demo_import::import_demo(
                 Path::new(demo_path), Path::new(database), &parser, &control, |_| {}
             )?;
-            println!("match {}: {} grenade events on {}; capability={} (economy and capture unavailable)",
+            println!("match {}: {} grenade events on {}; capability={}",
                 imported.match_id, imported.analyzed.events.len(), imported.analyzed.map_name,
                 imported.capabilities.key());
             Ok(())
