@@ -1,27 +1,23 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { Game, GrenadeName, TeamNumber, WeaponName } from 'csdm/common/types/counter-strike';
-import type { Map } from 'csdm/common/types/map';
+import type { Map as CsdmMap } from 'csdm/common/types/map';
 import type { Kill } from 'csdm/common/types/kill';
 import type { GrenadePosition } from 'csdm/common/types/grenade-position';
 import { Viewer2D } from 'csdm/ui/match/viewer-2d/viewer-2d';
 import { ViewerContext } from 'csdm/ui/match/viewer-2d/viewer-context';
-import { buildPlayerId } from 'csdm/ui/match/viewer-2d/build-player-id';
 import { describe, invoke, libraryPathKey, matchIdFromRoute } from './match-data';
 import type { MatchDetail, RecordedRound, ViewerFrameChunk, ViewerGrenadeFrame, ViewerPlayerFrame, ViewerRoundMeta } from './match-data';
-import { useSourceMatch } from './match-loader';
+import { useOptionalResolvedMatch, useSourceMatch } from './match-loader';
 import { nativeSide, originalRound } from './native-original-viewer-match';
 import { NativeRadarProvider } from './native-original-viewer-radar';
 import type { NativeObservedPosition } from './native-original-draw-players';
 import { observedBombTimeline, observedFireSubtypes, observedGrenadeEvents } from './native-original-viewer-events';
 import { NativeOriginalEventList } from './native-original-event-list';
 import { rememberSelectedRadar, selectedRadarFile } from './native-selected-radar';
+import { CALIBRATED_CS2_MAPS } from './native-radar-src';
 import './native-original-viewer.css';
 
-const calibratedMaps: Record<string, Pick<Map, 'posX' | 'posY' | 'scale' | 'radarSize'>> = {
-  de_mirage: { posX: -3230, posY: 1713, scale: 5, radarSize: 1024 },
-  de_ancient: { posX: -2953, posY: 2164, scale: 5, radarSize: 1024 },
-};
 const chunkTicks = 512;
 
 type Frames = { players: ViewerPlayerFrame[]; grenades: ViewerGrenadeFrame[] };
@@ -40,16 +36,11 @@ function grenadeName(kind: string | null, fireSubtype?: 'molotov' | 'incendiary'
 
 function originalViewerYaw(raw: number | null): number {
   if (raw === null) return Number.NaN;
-  // This decoder's nonzero Source 2 eye angle is 180 degrees from the
-  // pinned CSDM viewer convention. Both pinned exports keep exact zero as zero.
   if (raw === 0) return 0;
   return ((raw % 360 + 360) % 360) - 180;
 }
 
 function playerPosition(frame: ViewerPlayerFrame, checksum: string, roundNumber: number): NativeObservedPosition {
-  // The original canvas uses position, side, yaw, health and alive state. Its
-  // equipment fields are unavailable in the native stream and are not shown
-  // in the adapted team panel. NaN suppresses unobserved health/yaw graphics.
   return {
     id: `${frame.tick}-${frame.steamid}`,
     matchChecksum: checksum,
@@ -109,8 +100,6 @@ function observedKills(detail: MatchDetail, recorded: RecordedRound, frames: Fra
   return (recorded.deaths ?? []).filter((death) => death.tick >= start && death.tick <= end).map((death) => {
     const killer = death.attackerSteamid ? positionByTick.get(`${death.tick}:${death.attackerSteamid}`) : undefined;
     const victim = positionByTick.get(`${death.tick}:${death.victimSteamid}`);
-    // Upstream timeline and kill feed only consume these recorded fields.
-    // Optional advanced kill badges are unavailable and remain undisplayed.
     return {
       id: String(death.sourceIndex), matchChecksum: checksum, roundNumber: recorded.roundNumber,
       tick: death.tick, frame: Number.NaN,
@@ -142,12 +131,22 @@ function NativeOriginalViewer({ detail, recorded, meta, frames, radarBitmap, ini
   const start = meta.startTick!;
   const end = meta.endTick!;
   const round = useMemo(() => originalRound(detail, recorded, meta), [detail, recorded, meta]);
-  const map = useMemo<Map>(() => ({
-    id: meta.mapName, name: meta.mapName, game: Game.CS2,
-    ...calibratedMaps[meta.mapName], thresholdZ: Number.NEGATIVE_INFINITY,
-    radarFilePath: radarBitmap ? 'selected in memory' : undefined, lowerRadarFilePath: undefined,
-    thumbnailFilePath: undefined,
-  }), [meta.mapName, radarBitmap]);
+  const map = useMemo<CsdmMap>(() => {
+    const cal = CALIBRATED_CS2_MAPS[meta.mapName];
+    return {
+      id: meta.mapName,
+      name: meta.mapName,
+      game: Game.CS2,
+      posX: cal.posX,
+      posY: cal.posY,
+      scale: cal.scale,
+      radarSize: cal.radarSize,
+      thresholdZ: Number.NEGATIVE_INFINITY,
+      radarFilePath: radarBitmap ? 'selected in memory' : undefined,
+      lowerRadarFilePath: undefined,
+      thumbnailFilePath: undefined,
+    };
+  }, [meta.mapName, radarBitmap]);
   const [mode, setMode] = useState<'drawing' | 'playback'>('playback');
   const [drawingTool, setDrawingTool] = useState<ViewerValue['drawingTool']>('pen');
   const [drawingSize, setDrawingSize] = useState(2);
@@ -218,10 +217,11 @@ function NativeOriginalViewer({ detail, recorded, meta, frames, radarBitmap, ini
 
 export function Viewer2DLoader() {
   const detail = useSourceMatch();
+  const resolved = useOptionalResolvedMatch();
   const [searchParams] = useSearchParams();
   const { checksum, number } = useParams();
-  const matchId = matchIdFromRoute(checksum);
-  const path = localStorage.getItem(libraryPathKey);
+  const matchId = resolved?.matchId ?? matchIdFromRoute(checksum) ?? detail.summary.id;
+  const path = resolved?.libraryPath || localStorage.getItem(libraryPathKey);
   const roundNumber = Number(number || 1);
   const recorded = detail.rounds.find((round) => round.roundNumber === roundNumber);
   const requestedTick = Number(searchParams.get('tick'));
@@ -301,10 +301,10 @@ export function Viewer2DLoader() {
   };
   if (error) return <div role="alert" className="p-16">{error}</div>;
   if (!meta) return <div role="status" className="p-16">Loading recorded round positions...</div>;
-  if (!meta.positionsAvailable || !calibratedMaps[meta.mapName] || meta.startTick === null || meta.endTick === null || meta.startTick >= meta.endTick)
+  if (!meta.positionsAvailable || !CALIBRATED_CS2_MAPS[meta.mapName] || meta.startTick === null || meta.endTick === null || meta.startTick >= meta.endTick)
     return <div role="status" className="flex flex-col gap-8 p-16">
       <h1 className="text-subtitle">2D viewer unavailable for round {roundNumber}</h1>
-      <p className="max-w-[640px] text-gray-700">{!calibratedMaps[meta.mapName]
+      <p className="max-w-[640px] text-gray-700">{!CALIBRATED_CS2_MAPS[meta.mapName]
         ? 'This map has no verified CSDM coordinate calibration.'
         : 'This import has no complete native player-position stream. Existing match views remain readable.'}</p>
       <Link className="text-blue-600 underline" to={`/matches/${checksum}/rounds`}>Back to recorded rounds</Link>

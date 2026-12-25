@@ -1,5 +1,9 @@
 // Original CS Demo Manager requests are preserved at their existing call sites.
-// This adapter sends only implemented contracts to the Tauri Rust backend.
+// Wave 4C dispatches the ported offline queries directly to typed Tauri commands
+// backed by the unified WAL demostrike.sqlite schema, while keeping csdm_request
+// as the structured fallback for database connection checks and unported messages.
+import { libraryPathKey } from './match-data';
+
 type Listener = (payload: unknown) => void;
 
 function invoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
@@ -8,12 +12,45 @@ function invoke<T>(command: string, args: Record<string, unknown> = {}): Promise
   return native.invoke(command, args);
 }
 
+function activeLibraryPath(): string | null {
+  try {
+    const selected = localStorage.getItem(libraryPathKey);
+    return selected && selected.trim().length > 0 ? selected.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function extractChecksum(payload: unknown): string {
+  if (typeof payload === 'string') return payload;
+  if (payload && typeof payload === 'object' && 'checksum' in payload) {
+    return String((payload as { checksum: unknown }).checksum ?? '');
+  }
+  return '';
+}
+
 export class WebSocketClient {
   private listeners = new Map<string, Set<Listener>>();
 
   public constructor(onConnectionSuccess: () => void, _onConnectionError: (event: CloseEvent) => void) {
-    // Tauri IPC has no socket handshake. The first request verifies the backend.
+    // Bridge synthetic and Tauri-emitted server events into CSDM's listener bus.
+    if (typeof window !== 'undefined') {
+      window.addEventListener('demostrike:ws-message', (event: Event) => {
+        const detail = (event as CustomEvent<{ name?: string; payload?: unknown }>).detail;
+        if (detail?.name) {
+          this.emit(detail.name, detail.payload);
+        }
+      });
+    }
     queueMicrotask(onConnectionSuccess);
+  }
+
+  private emit(name: string, payload: unknown) {
+    const registered = this.listeners.get(name);
+    if (!registered) return;
+    for (const listener of registered) {
+      listener(payload);
+    }
   }
 
   public on(name: string, listener: Listener) {
@@ -30,12 +67,43 @@ export class WebSocketClient {
     this.listeners.delete(name);
   }
 
-  public send(message: { name: string; payload?: unknown }) {
-    const request = invoke('csdm_request', { name: message.name, payload: message.payload });
-    if (message.name === 'connect-database') {
-      // The original database loader expects an error payload for this request.
-      return request.catch((error) => ({ code: 1, message: String(error) }));
+  public send(message: { name: string; payload?: unknown }): Promise<any> {
+    const libraryPath = activeLibraryPath();
+    switch (message.name) {
+      case 'init-application':
+        return invoke('csdm_init_application', { libraryPath });
+      case 'fetch-matches-table':
+        return invoke('csdm_fetch_matches_table', { payload: message.payload ?? null, libraryPath });
+      case 'fetch-match-by-checksum':
+        return invoke('csdm_fetch_match_by_checksum', { checksum: extractChecksum(message.payload), libraryPath });
+      case 'fetch-2d-viewer-data':
+        return invoke('csdm_fetch_2d_viewer_data', { payload: message.payload, libraryPath });
+      case 'fetch-match-heatmap-points':
+        return invoke('csdm_fetch_match_heatmap_points', { payload: message.payload, libraryPath });
+      case 'fetch-player-heatmap-points':
+        return invoke('csdm_fetch_player_heatmap_points', { payload: message.payload, libraryPath });
+      case 'fetch-team-heatmap-points':
+        return invoke('csdm_fetch_team_heatmap_points', { payload: message.payload, libraryPath });
+      case 'fetch-match-grenades-throw':
+        return invoke('csdm_fetch_match_grenades_throw', { checksum: extractChecksum(message.payload), libraryPath });
+      case 'fetch-players-table':
+        return invoke('csdm_fetch_players_table', { payload: message.payload ?? null, libraryPath });
+      case 'fetch-player-stats':
+        return invoke('csdm_fetch_player_stats', { payload: message.payload, libraryPath });
+      case 'fetch-teams-table':
+        return invoke('csdm_fetch_teams_table', { payload: message.payload ?? null, libraryPath });
+      case 'fetch-team':
+        return invoke('csdm_fetch_team', { payload: message.payload, libraryPath });
+      case 'fetch-player-sprays':
+        return Promise.resolve([]);
+      default: {
+        const request = invoke('csdm_request', { name: message.name, payload: message.payload });
+        if (message.name === 'connect-database') {
+          // The original database loader expects an error payload for this request.
+          return request.catch((error) => ({ code: 1, message: String(error) }));
+        }
+        return request;
+      }
     }
-    return request;
   }
 }
