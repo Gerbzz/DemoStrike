@@ -1,6 +1,6 @@
 use crate::media_probe::probe_muxed_clip_with_cancel;
 use crate::capture_receipt::CaptureReceipt;
-use crate::capture_request::{CAPTURE_REQUEST_VERSION, CaptureRequest};
+use crate::capture_request::{CaptureRequest, is_supported_capture_request_version};
 use clipstrike_core::capture_package::{
     CAPTURE_SCHEMA_VERSION, CaptureClip, CaptureManifest, CapturePackage, MediaValidation,
     PackageError, sha256_file_with_cancel, validate_clip_fields,
@@ -98,7 +98,7 @@ pub fn verify_review_binding_with_cancel(root: &Path, package_id: &str,
             .map_err(|e| PackageError::Json(e.to_string()))?;
         let manifest: CaptureManifest = serde_json::from_slice(&read_bounded_manifest(root)?)
             .map_err(|e| PackageError::Json(e.to_string()))?;
-        if request.version != CAPTURE_REQUEST_VERSION || receipt.version != 2
+        if !is_supported_capture_request_version(request.version) || receipt.version != 2
             || receipt.request_sha256 != binding.request_sha256
             || receipt.demo_sha256 != request.demo_sha256 || receipt.event_id != request.event_id
             || manifest.package_id != package_id || manifest.clips.len() != receipt.takes.len()
@@ -559,7 +559,12 @@ mod tests {
             throw_position: Vec3 { x: 0.0, y: 0.0, z: 0.0 },
             detonate_position: Vec3 { x: 1.0, y: 1.0, z: 1.0 },
             flight_samples: vec![], takes: vec![PlannedTake { camera_role: "projectile".into(),
-                start_tick: 1000, end_tick: 1100 }] };
+                start_tick: 1000, end_tick: 1100 }],
+            throw_yaw: None,
+            crosshair_mode: crate::capture_request::CrosshairMode::ScreenStream,
+            third_person_preset: crate::capture_request::ThirdPersonPreset::BehindRight,
+            effect_tail_secs: None,
+            spare_end_ticks: crate::capture_request::TAKE_END_SPARE_TICKS };
         let request_bytes = serde_json::to_vec(&request).unwrap();
         fs::write(&source_request, &request_bytes).unwrap();
         let request_hash = format!("{:x}", Sha256::digest(&request_bytes));

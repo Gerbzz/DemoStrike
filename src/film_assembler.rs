@@ -2013,6 +2013,11 @@ mod tests {
                     end_tick: 1304,   // detonate + 112 ticks (1.75 s tail)
                 },
             ],
+            throw_yaw: None,
+            crosshair_mode: crate::capture_request::CrosshairMode::ScreenStream,
+            third_person_preset: crate::capture_request::ThirdPersonPreset::BehindRight,
+            effect_tail_secs: Some(1.75),
+            spare_end_ticks: crate::capture_request::TAKE_END_SPARE_TICKS,
         };
 
         // Recording observed exactly 3 ticks early -> 3 frames at 60 fps (Trap T-08).

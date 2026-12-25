@@ -16,7 +16,7 @@ use crate::capture_preflight::{
     preflight_capture_with_options, require_pilot_runtime, require_task_owned_pilot_runtime,
     stage_job_demo,
 };
-use crate::capture_request::{CAPTURE_REQUEST_VERSION, CaptureRequest, hash_source};
+use crate::capture_request::{CaptureRequest, hash_source, is_supported_capture_request_version};
 use crate::config_guard::ConfigJournalGuard;
 use crate::owned_capture::{
     OwnedLaunch, StalledLogWatchdog, capture_timeout_for_planned_takes, run_owned_with_watchdog,
@@ -108,7 +108,7 @@ pub fn stage_pov_pilot_with_options(
     let request_bytes = std::fs::read(request_path).map_err(|e| e.to_string())?;
     let request: CaptureRequest =
         serde_json::from_slice(&request_bytes).map_err(|e| e.to_string())?;
-    if request.version != CAPTURE_REQUEST_VERSION || request.takes.len() != 3 {
+    if !is_supported_capture_request_version(request.version) || request.takes.len() != 3 {
         return Err("unsupported capture request shape".into());
     }
     let pov = request
@@ -369,7 +369,10 @@ mod tests {
     use crate::capture_preflight::{
         FaceitPreflightStatus, WindowsServiceState, build_synthetic_cs2_demo_bytes,
     };
-    use crate::capture_request::PlannedTake;
+    use crate::capture_request::{
+        CAPTURE_REQUEST_VERSION, CrosshairMode, PlannedTake, TAKE_END_SPARE_TICKS,
+        ThirdPersonPreset,
+    };
     use crate::config_guard::ConfigJournal;
     use crate::domain::Vec3;
     use crate::steam_guard::{SteamAccount, SteamAccountPolicy, steam_id64};
@@ -484,6 +487,11 @@ mod tests {
                     end_tick: 3232,
                 },
             ],
+            throw_yaw: None,
+            crosshair_mode: CrosshairMode::ScreenStream,
+            third_person_preset: ThirdPersonPreset::BehindRight,
+            effect_tail_secs: Some(1.75),
+            spare_end_ticks: TAKE_END_SPARE_TICKS,
         };
         let request_path = root.join("request.json");
         fs::write(&request_path, serde_json::to_vec_pretty(&request).unwrap()).unwrap();

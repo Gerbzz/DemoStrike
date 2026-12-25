@@ -64,6 +64,8 @@ pub fn run() {
             get_viewer_frames,
             get_utility_finder,
             edit_handoff::csdm_export_edit_handoff,
+            edit_handoff::assemble_and_open_filmstrike,
+            edit_handoff::open_in_filmstrike,
             import::csdm_import_demo,
             import::csdm_choose_demo,
             import_queue::csdm_enqueue_demo,

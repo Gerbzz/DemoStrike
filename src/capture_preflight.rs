@@ -16,7 +16,7 @@
 //!   with SHA-256 verification so CS2 never receives paths with apostrophes, spaces,
 //!   or non-English Unicode characters (Trap T-07).
 
-use crate::capture_request::{CAPTURE_REQUEST_VERSION, CaptureRequest, hash_source};
+use crate::capture_request::{CaptureRequest, hash_source, is_supported_capture_request_version};
 use crate::config_guard::{
     ConfigJournalGuard, has_open_journal_for_cs2, open_journal_install_root_for_cs2,
 };
@@ -1226,7 +1226,7 @@ pub fn preflight_capture_with_options(
         &fs::read(request_path).map_err(|e| format!("cannot read capture request: {e}"))?,
     )
     .map_err(|e| format!("invalid capture request: {e}"))?;
-    if request.version != CAPTURE_REQUEST_VERSION {
+    if !is_supported_capture_request_version(request.version) {
         return Err(format!(
             "unsupported capture request version {}",
             request.version
@@ -1494,7 +1494,10 @@ pub fn preflight_capture_with_options(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capture_request::PlannedTake;
+    use crate::capture_request::{
+        CAPTURE_REQUEST_VERSION, CrosshairMode, PlannedTake, TAKE_END_SPARE_TICKS,
+        ThirdPersonPreset,
+    };
     use crate::config_guard::ConfigJournal;
     use crate::domain::Vec3;
 
@@ -1627,6 +1630,11 @@ mod tests {
                         end_tick: 1032,
                     },
                 ],
+                throw_yaw: None,
+                crosshair_mode: CrosshairMode::ScreenStream,
+                third_person_preset: ThirdPersonPreset::BehindRight,
+                effect_tail_secs: Some(1.75),
+                spare_end_ticks: TAKE_END_SPARE_TICKS,
             };
             let request_path = root.join("capture-request.json");
             fs::write(&request_path, serde_json::to_vec_pretty(&request).unwrap()).unwrap();

@@ -410,6 +410,11 @@ mod tests {
                     end_tick: 1256,   // detonate + 64 (1.0 s tail)
                 },
             ],
+            throw_yaw: None,
+            crosshair_mode: crate::capture_request::CrosshairMode::ScreenStream,
+            third_person_preset: crate::capture_request::ThirdPersonPreset::BehindRight,
+            effect_tail_secs: None,
+            spare_end_ticks: crate::capture_request::TAKE_END_SPARE_TICKS,
         }
     }
 

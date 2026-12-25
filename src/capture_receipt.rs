@@ -2,7 +2,7 @@
 //! binds recorded bytes and review evidence to one source-bound request. The
 //! package can be sealed only after every requested take is independently
 //! decoded and visually reviewed.
-use crate::capture_request::{CAPTURE_REQUEST_VERSION, CaptureRequest};
+use crate::capture_request::{CaptureRequest, is_supported_capture_request_version};
 use crate::media_probe::probe_capture_pair_with_cancel;
 use crate::package::{CaptureInput, ReviewBinding,
     finalize_stream_probed_capture_package_with_cancel_and_guard,
@@ -104,10 +104,20 @@ fn console_observation(console: &str, role: &str, kind: &str, tick: i64,
     for marker in matches {
         let fields: std::collections::HashMap<_, _> = marker.split_whitespace()
             .filter_map(|field| field.split_once('=')).collect();
+        let observer_steamid = fields.get("observerSteamid").copied().unwrap_or("");
+        let local_steamid = fields.get("localSteamid").copied().unwrap_or("");
+        let identity_matches = if !observer_steamid.is_empty() {
+            observer_steamid == steamid64
+        } else {
+            // Wave 2A / mirv_pov: when local player IS the thrower, observer target
+            // handle may be invalid, so accept a matching localController SteamID64.
+            local_steamid == steamid64
+        };
         if fields.get("tick") != Some(&tick.to_string().as_str())
             || fields.get("entity") != Some(&entity.to_string().as_str())
             || fields.get("steamid") != Some(&steamid64)
-            || fields.get("observerSteamid") != Some(&steamid64) {
+            || !identity_matches
+        {
             return Err(format!("{role} live {kind} marker conflicts with the requested identity or tick"));
         }
     }
@@ -227,7 +237,7 @@ pub fn draft_takes_for_request(path: &Path) -> Result<Vec<ReviewTakeDraft>, Stri
     if bytes.len() > 4 * 1024 * 1024 { return Err("capture request exceeds 4 MiB".into()); }
     let request: CaptureRequest = serde_json::from_slice(&bytes)
         .map_err(|e| format!("invalid capture request: {e}"))?;
-    if request.version != CAPTURE_REQUEST_VERSION || request.takes.len() != 3 {
+    if !is_supported_capture_request_version(request.version) || request.takes.len() != 3 {
         return Err("review requires a versioned three-role request".into());
     }
     let roles: HashSet<_> = request.takes.iter().map(|take| take.camera_role.as_str()).collect();
@@ -290,13 +300,13 @@ pub fn author_runtime_identity_logs_with_cancel(manifest_path: &Path,
     if manifest_bytes.len() > 1024 * 1024 { return Err("pilot manifest exceeds 1 MiB".into()); }
     let manifest: crate::event_pilot::EventPilotManifest = serde_json::from_slice(&manifest_bytes)
         .map_err(|e| format!("invalid pilot manifest: {e}"))?;
-    if manifest.version != 4 { return Err("unsupported event-pilot manifest version".into()); }
+    if !manifest.is_supported_version() { return Err("unsupported event-pilot manifest version".into()); }
     let request_bytes = std::fs::read(&manifest.request_path).map_err(|e| format!("capture request: {e}"))?;
     if request_bytes.len() > 4 * 1024 * 1024 { return Err("capture request exceeds 4 MiB".into()); }
     let request_hash = format!("{:x}", Sha256::digest(&request_bytes));
     let request: CaptureRequest = serde_json::from_slice(&request_bytes)
         .map_err(|e| format!("invalid capture request: {e}"))?;
-    if request.version != CAPTURE_REQUEST_VERSION || manifest.request_sha256 != request_hash
+    if !is_supported_capture_request_version(request.version) || manifest.request_sha256 != request_hash
         || manifest.issued_spec_player_value != request.observer_slot_candidate + 1 {
         return Err("pilot manifest does not bind the capture request and observer candidate".into());
     }
@@ -391,7 +401,7 @@ pub fn author_reviewed_receipt_with_cancel(request_path: &Path, takes: &[ReviewT
     let request_bytes = std::fs::read(request_path).map_err(|e| e.to_string())?;
     if request_bytes.len() > 4 * 1024 * 1024 { return Err("capture request exceeds 4 MiB".into()); }
     let request: CaptureRequest = serde_json::from_slice(&request_bytes).map_err(|e| e.to_string())?;
-    if request.version != CAPTURE_REQUEST_VERSION || takes.len() != request.takes.len() {
+    if !is_supported_capture_request_version(request.version) || takes.len() != request.takes.len() {
         return Err("review does not cover the versioned capture request".into());
     }
     let request_hash = format!("{:x}", Sha256::digest(&request_bytes));
@@ -691,7 +701,7 @@ pub fn reviewed_package_inputs_with_cancel(request_path: &Path, receipt_path: &P
     let receipt: CaptureReceipt = serde_json::from_slice(&receipt_bytes)
         .map_err(|e| format!("invalid capture receipt: {e}"))?;
     let request_hash = format!("{:x}", Sha256::digest(&request_bytes));
-    if request.version != CAPTURE_REQUEST_VERSION || receipt.version != CAPTURE_RECEIPT_VERSION
+    if !is_supported_capture_request_version(request.version) || receipt.version != CAPTURE_RECEIPT_VERSION
         || receipt.request_sha256 != request_hash || receipt.demo_sha256 != request.demo_sha256
         || receipt.event_id != request.event_id {
         return Err("capture receipt does not bind this versioned request and demo event".into());
@@ -874,6 +884,19 @@ mod tests {
             "76561198000000001").is_err());
         assert!(observed_tick(&one, "projectile", "release", 6,
             "76561198000000001").is_err());
+
+        // Wave 2A / mirv_pov: empty observerSteamid with matching localSteamid is accepted,
+        // while a conflicting observerSteamid is still rejected!
+        let mirv_pov_line = "DEMOSTRIKE_OBSERVE role=player_pov kind=release tick=1224 entity=6 name=player steamid=76561198000000001 observer=player observerSteamid= localSteamid=76561198000000001";
+        assert_eq!(
+            observed_tick(mirv_pov_line, "player_pov", "release", 6, "76561198000000001").unwrap(),
+            1224
+        );
+        let mirv_pov_conflict = "DEMOSTRIKE_OBSERVE role=player_pov kind=release tick=1224 entity=6 name=player steamid=76561198000000001 observer=other observerSteamid=76561198000000002 localSteamid=76561198000000001";
+        assert!(
+            observed_tick(mirv_pov_conflict, "player_pov", "release", 6, "76561198000000001")
+                .is_err()
+        );
     }
 
     #[test]

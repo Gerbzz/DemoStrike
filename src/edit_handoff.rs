@@ -273,7 +273,7 @@ pub fn build_edit_plan_v3(
     if !(250..=5_000).contains(&lineup_hold_ms) {
         return Err("lineup pause must be between 250 and 5000 milliseconds".into());
     }
-    if request.version != crate::capture_request::CAPTURE_REQUEST_VERSION
+    if !crate::capture_request::is_supported_capture_request_version(request.version)
         || !request.tick_rate.is_finite()
         || !(1.0..=1024.0).contains(&request.tick_rate)
         || request.throw_tick < 0
@@ -806,6 +806,11 @@ mod tests {
                     end_tick: 1032,
                 },
             ],
+            throw_yaw: None,
+            crosshair_mode: crate::capture_request::CrosshairMode::ScreenStream,
+            third_person_preset: crate::capture_request::ThirdPersonPreset::BehindRight,
+            effect_tail_secs: None,
+            spare_end_ticks: crate::capture_request::TAKE_END_SPARE_TICKS,
         }
     }
 
