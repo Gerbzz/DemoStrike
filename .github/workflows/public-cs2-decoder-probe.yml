@@ -61,7 +61,7 @@ jobs:
           assert count('raw_combat_hurts') == 264
           assert count('raw_combat_deaths') == 73
           assert count('player_round_combat') > 0
-          assert connection.execute('SELECT parser_capability FROM matches').fetchone()[0] == 'native-combat-full-v2'
+          assert connection.execute('SELECT parser_capability FROM matches').fetchone()[0] == 'native-full-v3'
           assert connection.execute('SELECT COUNT(*) FROM rounds WHERE start_tick >= end_tick').fetchone()[0] == 0
           print('PASS: separate-process SQLite reopen retains real decoded facts and ordered rounds')
           PY

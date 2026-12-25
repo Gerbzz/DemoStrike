@@ -2,12 +2,17 @@
 //! No IO, no DB - fully unit-testable. New analytics (executes, scoring,
 //! heatmaps, lineups) belong in sibling modules of this crate path.
 
+pub mod packed_positions;
+pub mod player_stats;
+
+pub use player_stats::AnalyzedPlayerMatchStats;
+
 use crate::domain::{
     ImportSummary, NearbyPlayer, TrajPoint, UtilityPathCoverage, UtilityType, Vec3,
 };
 use crate::error::{AppError, AppResult};
 use crate::parser::raw::*;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 pub const DEFAULT_TICK_RATE: f64 = 64.0;
 /// Players within this many units of a detonation are "nearby".
@@ -22,6 +27,10 @@ const FLASH_ASSIST_WINDOW_SECS: f64 = 5.5;
 const MAX_TRAJ_POINTS: usize = 256;
 /// Minimum direction change (cosine) that counts as a bounce.
 const BOUNCE_COS_THRESHOLD: f64 = 0.75;
+/// Cosine of 53.13 degrees (CS2 16:9 horizontal half-FOV / full-flash facing cone).
+pub const FLASH_FACING_COS_THRESHOLD: f64 = 0.6;
+/// Minimum blind duration (seconds) counted as a scoreboard-accurate facing flash.
+pub const MIN_FACING_FLASH_DURATION_SECS: f64 = 1.0;
 
 #[derive(Debug, Clone)]
 pub struct AnalyzedRound {
@@ -33,8 +42,34 @@ pub struct AnalyzedRound {
     pub end_reason: Option<String>,
     pub team_a_side: Option<String>,
     pub team_b_side: Option<String>,
+    pub team_a_score: Option<i64>,
+    pub team_b_score: Option<i64>,
+    pub team_a_economy_type: Option<String>,
+    pub team_b_economy_type: Option<String>,
     pub ct_equip_value: Option<i64>,
     pub t_equip_value: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnalyzedShot {
+    pub round_number: i64,
+    pub tick: i64,
+    pub shooter_steamid: String,
+    pub weapon: String,
+    pub fire_mode: i32,
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    pub z: Option<f64>,
+    pub pitch: Option<f64>,
+    pub yaw: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnalyzedGrenadeBuy {
+    pub round_number: i64,
+    pub steamid: String,
+    pub utility_type: String,
+    pub count: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -65,6 +100,9 @@ pub struct AnalyzedEvent {
     pub blind_enemy_duration: f64,
     pub blind_team_duration: f64,
     pub enemies_blinded: i64,
+    /// Scoreboard-accurate count of enemies facing the flashbang when blinded.
+    /// `None` if an enemy blind lacked victim pose or detonation coordinates.
+    pub enemies_flashed_facing: Option<i64>,
     pub teammates_blinded: i64,
     pub damage_enemy: i64,
     pub damage_team: i64,
@@ -127,6 +165,9 @@ pub struct AnalyzedMatch {
     pub position_stream_available: bool,
     pub viewer_positions: Vec<RawPosition>,
     pub viewer_trajectories: Vec<RawTrajectory>,
+    pub shots: Vec<AnalyzedShot>,
+    pub grenade_buys: Vec<AnalyzedGrenadeBuy>,
+    pub player_match_stats: Vec<AnalyzedPlayerMatchStats>,
     pub score_ct: i64,
     pub score_t: i64,
 }
@@ -137,6 +178,10 @@ pub fn build_match(raw: &RawDemo) -> AnalyzedMatch {
     let mut events = build_events(raw, &rounds, tick_rate);
     let effect_facts = attribute_effects(raw, &mut events, tick_rate);
     let player_round_combat = build_player_round_combat(raw, &rounds);
+    let shots = build_shots(raw, &rounds);
+    let grenade_buys = build_grenade_buys(raw, &rounds);
+    let player_match_stats =
+        player_stats::build_player_match_stats(raw, &rounds, &player_round_combat, tick_rate);
     let score_ct = rounds
         .iter()
         .filter(|r| r.winner.as_deref() == Some("CT"))
@@ -170,9 +215,69 @@ pub fn build_match(raw: &RawDemo) -> AnalyzedMatch {
         } else {
             Vec::new()
         },
+        shots,
+        grenade_buys,
+        player_match_stats,
         score_ct,
         score_t,
     }
+}
+
+fn build_shots(raw: &RawDemo, rounds: &[AnalyzedRound]) -> Vec<AnalyzedShot> {
+    let mut out = Vec::with_capacity(raw.shots.len());
+    for s in &raw.shots {
+        if s.round < 1 || s.shooter_steamid.is_empty() || s.weapon.is_empty() {
+            continue;
+        }
+        let Some(round_number) = completed_combat_round(s.round, s.tick, rounds) else {
+            continue;
+        };
+        out.push(AnalyzedShot {
+            round_number,
+            tick: s.tick,
+            shooter_steamid: s.shooter_steamid.clone(),
+            weapon: s.weapon.clone(),
+            fire_mode: s.fire_mode,
+            x: s.x,
+            y: s.y,
+            z: s.z,
+            pitch: s.pitch,
+            yaw: s.yaw,
+        });
+    }
+    out.sort_by_key(|s| (s.round_number, s.tick));
+    out
+}
+
+fn build_grenade_buys(raw: &RawDemo, rounds: &[AnalyzedRound]) -> Vec<AnalyzedGrenadeBuy> {
+    let valid_rounds: std::collections::HashSet<i64> =
+        rounds.iter().map(|r| r.round_number).collect();
+    let mut counts: BTreeMap<(i64, String, String), i64> = BTreeMap::new();
+    for buy in &raw.grenade_buys {
+        if buy.round < 1 || buy.steamid.is_empty() {
+            continue;
+        }
+        let round_number = completed_combat_round(buy.round, buy.tick, rounds)
+            .or_else(|| valid_rounds.contains(&buy.round).then_some(buy.round));
+        let Some(round_number) = round_number else {
+            continue;
+        };
+        let Some(utility) = UtilityType::from_str(&buy.utility_type) else {
+            continue;
+        };
+        *counts
+            .entry((round_number, buy.steamid.clone(), utility.as_str().to_owned()))
+            .or_insert(0) += 1;
+    }
+    counts
+        .into_iter()
+        .map(|((round_number, steamid, utility_type), count)| AnalyzedGrenadeBuy {
+            round_number,
+            steamid,
+            utility_type,
+            count,
+        })
+        .collect()
 }
 
 fn combat_row<'a>(
@@ -201,7 +306,7 @@ fn add_known(metric: &mut Option<i64>, value: i64) {
     }
 }
 
-fn observed_enemy(attacker: Option<&str>, victim: Option<&str>) -> Option<bool> {
+pub(crate) fn observed_enemy(attacker: Option<&str>, victim: Option<&str>) -> Option<bool> {
     Some(normalize_team(attacker)? != normalize_team(victim)?)
 }
 
@@ -209,7 +314,11 @@ fn observed_enemy(attacker: Option<&str>, victim: Option<&str>) -> Option<bool> 
 // death before the next round_start still belongs to the round just ended.
 // Events after the final completed round have no match round and must not
 // inflate the displayed scoreboard. Raw event rows remain lossless in v8.
-fn completed_combat_round(round: i64, tick: i64, rounds: &[AnalyzedRound]) -> Option<i64> {
+pub(crate) fn completed_combat_round(
+    round: i64,
+    tick: i64,
+    rounds: &[AnalyzedRound],
+) -> Option<i64> {
     let current = rounds.iter().find(|item| item.round_number == round)?;
     if current.start_tick.is_some_and(|start| tick < start) {
         return rounds
@@ -476,6 +585,25 @@ fn team_a_side_at_round(raw: &RawDemo, start_tick: Option<i64>) -> Option<&'stat
     Some(if switches % 2 == 0 { "CT" } else { "T" })
 }
 
+/// Classify a team's freeze-end buy category (CS2 / CSDM economy thresholds).
+pub fn classify_economy_type(
+    round_number: i64,
+    equip_value: i64,
+    is_pistol_round: bool,
+) -> &'static str {
+    if is_pistol_round || round_number == 1 {
+        "pistol"
+    } else if equip_value < 5_000 {
+        "eco"
+    } else if equip_value < 10_000 {
+        "semi"
+    } else if equip_value < 20_000 {
+        "force"
+    } else {
+        "full"
+    }
+}
+
 fn build_rounds(raw: &RawDemo) -> Vec<AnalyzedRound> {
     let mut by_round: HashMap<i64, AnalyzedRound> = HashMap::new();
     for ev in &raw.round_events {
@@ -492,6 +620,10 @@ fn build_rounds(raw: &RawDemo) -> Vec<AnalyzedRound> {
             end_reason: None,
             team_a_side: None,
             team_b_side: None,
+            team_a_score: None,
+            team_b_score: None,
+            team_a_economy_type: None,
+            team_b_economy_type: None,
             ct_equip_value: None,
             t_equip_value: None,
         });
@@ -535,10 +667,40 @@ fn build_rounds(raw: &RawDemo) -> Vec<AnalyzedRound> {
 
     let mut rounds: Vec<_> = by_round.into_values().collect();
     rounds.sort_by_key(|r| r.round_number);
+    let mut running_a = 0_i64;
+    let mut running_b = 0_i64;
+    let mut prev_team_a_side: Option<&'static str> = None;
+    let mut seen_halftime_pistol = false;
     for round in &mut rounds {
         if let Some(side) = team_a_side_at_round(raw, round.start_tick) {
+            let switched = prev_team_a_side.is_some_and(|prev| prev != side);
+            let is_pistol = round.round_number == 1
+                || (switched && !seen_halftime_pistol && round.round_number <= 16);
+            if switched && round.round_number <= 16 {
+                seen_halftime_pistol = true;
+            }
+            prev_team_a_side = Some(side);
+            let side_b = if side == "CT" { "T" } else { "CT" };
             round.team_a_side = Some(side.into());
-            round.team_b_side = Some(if side == "CT" { "T" } else { "CT" }.into());
+            round.team_b_side = Some(side_b.into());
+            if let Some(winner) = round.winner.as_deref() {
+                if winner == side {
+                    running_a += 1;
+                } else if winner == side_b {
+                    running_b += 1;
+                }
+                round.team_a_score = Some(running_a);
+                round.team_b_score = Some(running_b);
+            }
+            let (a_equip, b_equip) = if side == "CT" {
+                (round.ct_equip_value, round.t_equip_value)
+            } else {
+                (round.t_equip_value, round.ct_equip_value)
+            };
+            round.team_a_economy_type =
+                a_equip.map(|v| classify_economy_type(round.round_number, v, is_pistol).into());
+            round.team_b_economy_type =
+                b_equip.map(|v| classify_economy_type(round.round_number, v, is_pistol).into());
         }
     }
     rounds
@@ -860,6 +1022,7 @@ fn build_events(raw: &RawDemo, rounds: &[AnalyzedRound], tick_rate: f64) -> Vec<
             blind_enemy_duration: 0.0,
             blind_team_duration: 0.0,
             enemies_blinded: 0,
+            enemies_flashed_facing: (utility == UtilityType::Flash).then_some(0),
             teammates_blinded: 0,
             damage_enemy: 0,
             damage_team: 0,
@@ -874,6 +1037,90 @@ fn build_events(raw: &RawDemo, rounds: &[AnalyzedRound], tick_rate: f64) -> Vec<
     }
 
     events
+}
+
+/// Scoreboard-accurate facing-flash check (CS2 / CSDM `4df672d2`).
+///
+/// Returns `true` when the victim received at least `MIN_FACING_FLASH_DURATION_SECS`
+/// of blindness while looking toward the flashbang detonation within the
+/// `FLASH_FACING_COS_THRESHOLD` cone (53.13 deg half-angle, matching CS2 16:9
+/// horizontal half-FOV and full-flash band). Uses full 3D Source 2 QAngle when
+/// `victim_pitch_deg` is provided, falling back to 2D horizontal yaw otherwise.
+pub fn is_flashed_facing_flashbang(
+    victim_pos: Vec3,
+    victim_pitch_deg: Option<f64>,
+    victim_yaw_deg: f64,
+    flash_pos: Vec3,
+    blind_duration: f64,
+) -> bool {
+    if !blind_duration.is_finite()
+        || blind_duration < MIN_FACING_FLASH_DURATION_SECS
+        || !victim_yaw_deg.is_finite()
+        || ![
+            victim_pos.x,
+            victim_pos.y,
+            victim_pos.z,
+            flash_pos.x,
+            flash_pos.y,
+            flash_pos.z,
+        ]
+        .iter()
+        .all(|v| v.is_finite())
+    {
+        return false;
+    }
+    let dx = flash_pos.x - victim_pos.x;
+    let dy = flash_pos.y - victim_pos.y;
+    let dz = flash_pos.z - victim_pos.z;
+    let dist3 = (dx * dx + dy * dy + dz * dz).sqrt();
+    if dist3 < 1e-6 {
+        return true;
+    }
+    let yaw = victim_yaw_deg.to_radians();
+    match victim_pitch_deg.filter(|p| p.is_finite()) {
+        Some(pitch_deg) => {
+            let pitch = pitch_deg.to_radians();
+            let cp = pitch.cos();
+            let fx = cp * yaw.cos();
+            let fy = cp * yaw.sin();
+            let fz = -pitch.sin();
+            let dot = (fx * dx + fy * dy + fz * dz) / dist3;
+            dot >= FLASH_FACING_COS_THRESHOLD
+        }
+        None => {
+            let dist2 = (dx * dx + dy * dy).sqrt();
+            if dist2 < 1e-6 {
+                return true;
+            }
+            let dot = (yaw.cos() * dx + yaw.sin() * dy) / dist2;
+            dot >= FLASH_FACING_COS_THRESHOLD
+        }
+    }
+}
+
+/// Returns `true` when a `player_hurt` event represents a direct physical
+/// projectile impact ("bonk") rather than detonation/fire utility damage.
+///
+/// CS2's scoreboard and CSDM (`4df672d2`) exclude direct grenade-body impacts
+/// from utility damage:
+/// - `smokegrenade`, `flashbang`, `decoy` never deal detonation damage.
+/// - `hegrenade` hits strictly before `detonate_tick` are projectile impacts.
+/// - `molotov` / `incgrenade` hits before `detonate_tick` (or 1-2 HP shatter
+///   impacts on the detonation tick, unlike `inferno` burn ticks) are impacts.
+pub fn is_direct_grenade_impact(
+    weapon: Option<&str>,
+    hurt_tick: i64,
+    detonate_tick: i64,
+    damage: i64,
+) -> bool {
+    match weapon {
+        Some("smokegrenade" | "flashbang" | "decoy") => true,
+        Some("hegrenade") => hurt_tick < detonate_tick,
+        Some("molotov" | "incgrenade") => {
+            hurt_tick < detonate_tick || (hurt_tick == detonate_tick && damage <= 2)
+        }
+        _ => false,
+    }
 }
 
 fn weapon_matches_utility(weapon: Option<&str>, utility: UtilityType) -> bool {
@@ -999,6 +1246,20 @@ fn attribute_effects(
     tick_rate: f64,
 ) -> Vec<EffectAttribution> {
     let mut ledger = Vec::with_capacity(raw.blinds.len() + raw.hurts.len() + raw.deaths.len());
+    // Index player positions only at ticks referenced by blinds for pose fallback.
+    let blind_ticks: std::collections::HashSet<i64> =
+        raw.blinds.iter().filter_map(|b| b.tick).collect();
+    let mut blind_pos_by_key: HashMap<(i64, &str), &RawPosition> = HashMap::new();
+    if !blind_ticks.is_empty() {
+        for p in &raw.positions {
+            if let (Some(tick), Some(steamid)) = (p.tick, p.steamid.as_deref()) {
+                if blind_ticks.contains(&tick) {
+                    blind_pos_by_key.insert((tick, steamid), p);
+                }
+            }
+        }
+    }
+
     for (source_index, blind) in raw.blinds.iter().enumerate() {
         let raw_json = serde_json::to_value(blind).unwrap();
         let base = effect_candidates(
@@ -1044,6 +1305,10 @@ fn attribute_effects(
             );
             continue;
         }
+        let fallback_pose = blind
+            .tick
+            .zip(blind.victim_steamid.as_deref())
+            .and_then(|key| blind_pos_by_key.get(&key).copied());
         record_effect(
             events,
             &mut ledger,
@@ -1064,13 +1329,61 @@ fn attribute_effects(
                 } else {
                     event.blind_enemy_duration += blind.duration;
                     event.enemies_blinded += 1;
+                    let victim_pose = match (
+                        blind.victim_x,
+                        blind.victim_y,
+                        blind.victim_z,
+                        blind.victim_yaw,
+                    ) {
+                        (Some(x), Some(y), Some(z), Some(yaw)) => {
+                            Some((Vec3 { x, y, z }, blind.victim_pitch, yaw))
+                        }
+                        _ => fallback_pose.and_then(|p| {
+                            Some((
+                                Vec3 {
+                                    x: p.x?,
+                                    y: p.y?,
+                                    z: p.z?,
+                                },
+                                None,
+                                p.yaw?,
+                            ))
+                        }),
+                    };
+                    match (victim_pose, event.detonate_pos) {
+                        (Some((vpos, vpitch, vyaw)), Some(fpos)) => {
+                            if is_flashed_facing_flashbang(
+                                vpos,
+                                vpitch,
+                                vyaw,
+                                fpos,
+                                blind.duration,
+                            ) {
+                                if let Some(facing) = event.enemies_flashed_facing.as_mut() {
+                                    *facing += 1;
+                                }
+                            }
+                        }
+                        _ => {
+                            // Honest unknown: without victim pose or detonation
+                            // coordinates we cannot prove facing vs turned-away.
+                            event.enemies_flashed_facing = None;
+                        }
+                    }
                 }
             },
         );
     }
     for (source_index, hurt) in raw.hurts.iter().enumerate() {
+        // Direct impact from non-damaging grenades is never utility damage.
+        if matches!(
+            hurt.weapon.as_deref(),
+            Some("smokegrenade" | "flashbang" | "decoy")
+        ) {
+            continue;
+        }
         let raw_json = serde_json::to_value(hurt).unwrap();
-        let candidates = effect_candidates(
+        let all_window = effect_candidates(
             events,
             hurt.attacker_steamid.as_deref(),
             hurt.round,
@@ -1086,6 +1399,22 @@ fn attribute_effects(
                     && tick <= det + window
             },
         );
+        // Exclude direct-impact projectile bonks (e.g. pre-detonation HE hit or
+        // molotov body hit) from utility damage while keeping raw_combat_hurts lossless.
+        let candidates: Vec<_> = all_window
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let (Some(tick), Some(det)) = (hurt.tick, events[i].detonate_tick) else {
+                    return false;
+                };
+                !is_direct_grenade_impact(hurt.weapon.as_deref(), tick, det, hurt.damage)
+            })
+            .collect();
+        if candidates.is_empty() && !all_window.is_empty() {
+            // Every matching projectile was strictly a direct-impact hit, not detonation damage.
+            continue;
+        }
         if candidates.len() == 1 && normalize_team(hurt.victim_team.as_deref()).is_none() {
             record_unresolved(
                 events,
@@ -1617,6 +1946,11 @@ mod tests {
             victim_team: Some("T".into()),
             duration: 2.5,
             entity_id: Some(2),
+            victim_x: None,
+            victim_y: None,
+            victim_z: None,
+            victim_pitch: None,
+            victim_yaw: None,
         });
         let facts = attribute_effects(&raw, &mut events, 64.0);
         assert_eq!(
@@ -1884,6 +2218,175 @@ mod tests {
         assert_eq!(
             events.iter().map(|e| e.detonate_tick).collect::<Vec<_>>(),
             [Some(111), Some(311)]
+        );
+    }
+
+    #[test]
+    fn facing_flash_detection_respects_3d_cone_duration_and_2d_fallback() {
+        let victim = Vec3 { x: 0.0, y: 0.0, z: 64.0 };
+        let in_front = Vec3 { x: 400.0, y: 0.0, z: 64.0 };
+        let slightly_off = Vec3 { x: 400.0, y: 300.0, z: 64.0 }; // atan(3/4) = 36.87 deg
+        let turned_away = Vec3 { x: 200.0, y: 400.0, z: 64.0 }; // atan(2) = 63.43 deg > 53.13 deg
+        let behind = Vec3 { x: -400.0, y: 0.0, z: 64.0 };
+
+        assert!(is_flashed_facing_flashbang(victim, Some(0.0), 0.0, in_front, 2.5));
+        assert!(is_flashed_facing_flashbang(victim, Some(0.0), 0.0, slightly_off, 1.5));
+        assert!(!is_flashed_facing_flashbang(victim, Some(0.0), 0.0, turned_away, 2.5));
+        assert!(!is_flashed_facing_flashbang(victim, Some(0.0), 0.0, behind, 2.5));
+        // Short peripheral blind (< 1.0s) excluded even when facing
+        assert!(!is_flashed_facing_flashbang(victim, Some(0.0), 0.0, in_front, 0.4));
+        // Looking straight down (+89 pitch) does not face a flash straight ahead
+        assert!(!is_flashed_facing_flashbang(victim, Some(89.0), 0.0, in_front, 2.5));
+        // 2D fallback without pitch
+        assert!(is_flashed_facing_flashbang(victim, None, 0.0, in_front, 2.0));
+        assert!(!is_flashed_facing_flashbang(victim, None, 180.0, in_front, 2.0));
+        // Zero-distance detonation on player's eye
+        assert!(is_flashed_facing_flashbang(victim, Some(0.0), 180.0, victim, 2.0));
+    }
+
+    #[test]
+    fn direct_grenade_impact_excluded_from_utility_damage_while_detonation_kept() {
+        assert!(is_direct_grenade_impact(Some("smokegrenade"), 3100, 3100, 1));
+        assert!(is_direct_grenade_impact(Some("flashbang"), 3100, 3100, 1));
+        assert!(is_direct_grenade_impact(Some("decoy"), 3100, 3100, 1));
+        assert!(is_direct_grenade_impact(Some("hegrenade"), 3095, 3100, 2));
+        assert!(!is_direct_grenade_impact(Some("hegrenade"), 3100, 3100, 52));
+        assert!(is_direct_grenade_impact(Some("molotov"), 3098, 3100, 1));
+        assert!(is_direct_grenade_impact(Some("molotov"), 3100, 3100, 2));
+        assert!(!is_direct_grenade_impact(Some("inferno"), 3100, 3100, 2));
+
+        let mut raw = minimal_raw();
+        raw.throws[0].utility = "he".into();
+        raw.detonations[0].kind = "he".into();
+        raw.trajectories[0].grenade_type = Some("CHEGrenadeProjectile".into());
+        raw.blinds.clear();
+        raw.hurts = vec![
+            // Pre-detonation projectile bonk (2 dmg at tick 3096 < det 3100) -> excluded
+            RawHurt {
+                tick: Some(3096),
+                round: Some(1),
+                weapon: Some("hegrenade".into()),
+                attacker_steamid: Some("s1".into()),
+                attacker_team: Some("CT".into()),
+                victim_steamid: Some("s2".into()),
+                victim_team: Some("T".into()),
+                damage: 2,
+            },
+            // Actual detonation damage (58 dmg at tick 3100) -> counted
+            RawHurt {
+                tick: Some(3100),
+                round: Some(1),
+                weapon: Some("hegrenade".into()),
+                attacker_steamid: Some("s1".into()),
+                attacker_team: Some("CT".into()),
+                victim_steamid: Some("s2".into()),
+                victim_team: Some("T".into()),
+                damage: 58,
+            },
+            // Flashbang bonk -> excluded
+            RawHurt {
+                tick: Some(3100),
+                round: Some(1),
+                weapon: Some("flashbang".into()),
+                attacker_steamid: Some("s1".into()),
+                attacker_team: Some("CT".into()),
+                victim_steamid: Some("s2".into()),
+                victim_team: Some("T".into()),
+                damage: 1,
+            },
+        ];
+        let analyzed = build_match(&raw);
+        assert_eq!(analyzed.events[0].damage_enemy, 58);
+        assert!(analyzed.events[0].damage_attribution_complete);
+    }
+
+    #[test]
+    fn facing_flash_attribute_counts_facing_and_excludes_turned_away() {
+        let mut raw = minimal_raw();
+        raw.blinds = vec![
+            // bob at (550, 0, 0) looking at 180 deg (-X, toward flash at 500, 0, 0) -> facing!
+            RawBlind {
+                tick: Some(3100),
+                round: Some(1),
+                attacker_steamid: Some("s1".into()),
+                attacker_team: Some("CT".into()),
+                victim_steamid: Some("s2".into()),
+                victim_name: Some("bob".into()),
+                victim_team: Some("T".into()),
+                duration: 2.8,
+                entity_id: Some(7),
+                victim_x: Some(550.0),
+                victim_y: Some(0.0),
+                victim_z: Some(0.0),
+                victim_pitch: Some(0.0),
+                victim_yaw: Some(180.0),
+            },
+            // carol at (550, 0, 0) looking at 0 deg (+X, away from flash at 500, 0, 0) -> NOT facing!
+            RawBlind {
+                tick: Some(3100),
+                round: Some(1),
+                attacker_steamid: Some("s1".into()),
+                attacker_team: Some("CT".into()),
+                victim_steamid: Some("s3".into()),
+                victim_name: Some("carol".into()),
+                victim_team: Some("T".into()),
+                duration: 1.5,
+                entity_id: Some(7),
+                victim_x: Some(550.0),
+                victim_y: Some(0.0),
+                victim_z: Some(0.0),
+                victim_pitch: Some(0.0),
+                victim_yaw: Some(0.0),
+            },
+        ];
+        let analyzed = build_match(&raw);
+        assert_eq!(analyzed.events[0].enemies_blinded, 2);
+        assert_eq!(analyzed.events[0].enemies_flashed_facing, Some(1));
+    }
+
+    #[test]
+    fn economy_classification_shots_and_grenade_buys_aggregate_cleanly() {
+        assert_eq!(classify_economy_type(1, 4000, true), "pistol");
+        assert_eq!(classify_economy_type(2, 3500, false), "eco");
+        assert_eq!(classify_economy_type(3, 8200, false), "semi");
+        assert_eq!(classify_economy_type(4, 15500, false), "force");
+        assert_eq!(classify_economy_type(5, 24000, false), "full");
+
+        let mut raw = minimal_raw();
+        raw.observed_match_start = true;
+        raw.team_phase_known_at_match_start = true;
+        raw.shots = vec![RawShot {
+            tick: 2500,
+            round: 1,
+            shooter_steamid: "s1".into(),
+            weapon: "glock".into(),
+            fire_mode: 1,
+            x: Some(10.0),
+            y: Some(20.0),
+            z: Some(30.0),
+            pitch: Some(-1.0),
+            yaw: Some(90.0),
+        }];
+        raw.grenade_buys = vec![
+            RawGrenadeBuy { tick: 1200, round: 1, steamid: "s1".into(), utility_type: "flash".into() },
+            RawGrenadeBuy { tick: 1210, round: 1, steamid: "s1".into(), utility_type: "flash".into() },
+            RawGrenadeBuy { tick: 1220, round: 1, steamid: "s1".into(), utility_type: "smoke".into() },
+        ];
+        let analyzed = build_match(&raw);
+        assert_eq!(analyzed.rounds[0].team_a_score, Some(1));
+        assert_eq!(analyzed.rounds[0].team_b_score, Some(0));
+        assert_eq!(analyzed.rounds[0].team_a_economy_type.as_deref(), Some("pistol"));
+        assert_eq!(analyzed.shots.len(), 1);
+        assert_eq!(analyzed.shots[0].fire_mode, 1);
+        assert_eq!(analyzed.grenade_buys.len(), 2);
+        assert_eq!(
+            analyzed
+                .grenade_buys
+                .iter()
+                .find(|b| b.utility_type == "flash")
+                .unwrap()
+                .count,
+            2
         );
     }
 }

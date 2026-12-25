@@ -303,7 +303,7 @@ comparison = {
 
 inventory = {
     "status": "pinned fixture inventory; no expected values regenerated",
-    "oracleSource": "akiver/cs-demo-analyzer@61a1208e71a00255846a7e0e829405052c11c7cd (v1.11.0)",
+    "oracleSource": "akiver/cs-demo-analyzer@0b765f086707df93ad05d051f443729060327387 (v1.16.2)",
     "oracleExportBytes": oracle_file.stat().st_size,
     "oracleShape": shape(oracle),
     "demoStrikeCounts": counts,

@@ -196,6 +196,7 @@ pub fn build_capture_request_with_options(
         ParserCapabilities::NativeCombatFlashV1
             | ParserCapabilities::NativeCombatFullV2
             | ParserCapabilities::NativeFullV3
+            | ParserCapabilities::CsDemoAnalyzerV1
             | ParserCapabilities::GrenadeAnalysisOnlyV1
     ) {
         return Err(
