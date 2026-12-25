@@ -400,8 +400,13 @@ pub struct ViewerFrameChunk {
     pub grenades: Vec<ViewerGrenadeFrame>,
 }
 
+pub const CANONICAL_DB_FILENAME: &str = "demostrike.sqlite";
+
 fn has_full_combat(connection: &Connection, capability: &str) -> Result<bool, LibraryError> {
-    if capability != "native-combat-full-v2" && capability != "test-synthetic-combat-v1" {
+    if capability != "native-combat-full-v2"
+        && capability != "native-full-v3"
+        && capability != "test-synthetic-combat-v1"
+    {
         return Ok(false);
     }
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -430,7 +435,7 @@ fn has_ordered_combat_deaths(
     connection: &Connection,
     capability: &str,
 ) -> Result<bool, LibraryError> {
-    if capability != "native-combat-full-v2" {
+    if capability != "native-combat-full-v2" && capability != "native-full-v3" {
         return Ok(false);
     }
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -462,7 +467,7 @@ fn has_ordered_combat_hurts(
     connection: &Connection,
     capability: &str,
 ) -> Result<bool, LibraryError> {
-    if capability != "native-combat-full-v2" {
+    if capability != "native-combat-full-v2" && capability != "native-full-v3" {
         return Ok(false);
     }
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;

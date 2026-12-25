@@ -6,7 +6,7 @@ const moduleRoot = process.env.CANDIDATE_MODULE_ROOT || path.join(__dirname, '..
 const jsxRuntime = require(path.join(moduleRoot, 'react/jsx-runtime'));
 const { renderToStaticMarkup } = require(path.join(moduleRoot, 'react-dom/server'));
 
-const source = fs.readFileSync(path.join(__dirname, '../src/upstream/get-team-score-class-name.ts'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../ported/components/get-team-score-class-name.ts'), 'utf8');
 const compiled = typescript.transpileModule(source, {
   compilerOptions: { module: typescript.ModuleKind.CommonJS },
   reportDiagnostics: true,
@@ -20,7 +20,7 @@ assert.equal(getTeamScoreClassName(0, 0), 'text-blue-400');
 assert.equal(getTeamScoreClassName(10, 5), 'text-green-400');
 assert.equal(getTeamScoreClassName(5, 10), 'text-red-400');
 
-const componentSource = fs.readFileSync(path.join(__dirname, '../src/upstream/TeamScore.tsx'), 'utf8');
+const componentSource = fs.readFileSync(path.join(__dirname, '../ported/components/TeamScore.tsx'), 'utf8');
 const componentCompiled = typescript.transpileModule(componentSource, {
   fileName: 'TeamScore.tsx',
   compilerOptions: { module: typescript.ModuleKind.CommonJS, jsx: typescript.JsxEmit.ReactJSX },

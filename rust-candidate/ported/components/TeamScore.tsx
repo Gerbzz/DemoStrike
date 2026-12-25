@@ -1,8 +1,9 @@
 // Adapted from akiver/cs-demo-manager@7270bc95c8cab87b7f9ddd490fea13c6eda3ace7
 // src/ui/components/match/team-score.tsx (Git blob 0946c16e78b66cfc9aeeccdee4e17c651650378d)
 // MIT, Copyright (c) 2014-present AkiVer. Full notice: ../../LICENSE.upstream.
-import type { ScoreRelation } from '../bridge';
 import { getTeamScoreClassName } from './get-team-score-class-name';
+
+export type ScoreRelation = 'tied' | 'leading' | 'trailing';
 
 type Props = {
   teamName: string;

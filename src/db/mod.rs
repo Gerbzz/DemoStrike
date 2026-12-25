@@ -1,10 +1,16 @@
 //! SQLite persistence. Versioned migrations via PRAGMA user_version.
 
+pub mod legacy_import;
 pub mod queries;
 
 use crate::error::{AppError, AppResult};
 use rusqlite::Connection;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// Current canonical SQLite schema version (`PRAGMA user_version`).
+pub const SCHEMA_VERSION: i64 = 14;
+/// Number of non-export automatic backups retained by `prune_backups`.
+pub const DEFAULT_BACKUP_KEEP: usize = 10;
 
 const MIGRATIONS: &[&str] = &[
     // v1 — initial schema
@@ -308,16 +314,388 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX viewer_bomb_tick ON viewer_bomb_events(match_id, round_number, tick);
     "#,
+    // v12 - unified match/round/utility extensions, throw kinematics, callouts,
+    // and derived-demo provenance. Trap T-10: create maps, teams, and callouts
+    // BEFORE any ALTER TABLE columns reference them so foreign_keys=ON never fails.
+    r#"
+    CREATE TABLE IF NOT EXISTS maps (
+        id TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        competitive_status TEXT NOT NULL DEFAULT 'other'
+            CHECK (competitive_status IN ('active','recent','other')),
+        pos_x REAL NOT NULL,
+        pos_y REAL NOT NULL,
+        scale REAL NOT NULL,
+        radar_size INTEGER NOT NULL DEFAULT 1024,
+        radar_layers_json TEXT NOT NULL DEFAULT '[]'
+    );
+
+    CREATE TABLE IF NOT EXISTS teams (
+        id TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        aliases_json TEXT NOT NULL DEFAULT '[]'
+    );
+
+    CREATE TABLE IF NOT EXISTS callouts (
+        id TEXT PRIMARY KEY,
+        map_id TEXT NOT NULL REFERENCES maps(id),
+        place_name TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        broad_area TEXT,
+        UNIQUE (map_id, place_name)
+    );
+
+    ALTER TABLE matches ADD COLUMN csdm_checksum TEXT;
+    ALTER TABLE matches ADD COLUMN game_type TEXT;
+    ALTER TABLE matches ADD COLUMN source_platform TEXT;
+    ALTER TABLE matches ADD COLUMN match_date TEXT;
+    ALTER TABLE matches ADD COLUMN team_a_name TEXT;
+    ALTER TABLE matches ADD COLUMN team_b_name TEXT;
+    ALTER TABLE matches ADD COLUMN team_a_id TEXT REFERENCES teams(id);
+    ALTER TABLE matches ADD COLUMN team_b_id TEXT REFERENCES teams(id);
+    ALTER TABLE matches ADD COLUMN team_a_score INTEGER;
+    ALTER TABLE matches ADD COLUMN team_b_score INTEGER;
+    ALTER TABLE matches ADD COLUMN map_geometry_checksum TEXT;
+    ALTER TABLE matches ADD COLUMN match_slug TEXT;
+    ALTER TABLE matches ADD COLUMN map_order INTEGER;
+    ALTER TABLE matches ADD COLUMN series_part INTEGER;
+    ALTER TABLE matches ADD COLUMN parent_demo_sha256 TEXT;
+    ALTER TABLE matches ADD COLUMN upgrade_tool TEXT;
+    CREATE UNIQUE INDEX matches_csdm_checksum_unique ON matches(csdm_checksum)
+        WHERE csdm_checksum IS NOT NULL;
+
+    ALTER TABLE players ADD COLUMN stable_team TEXT
+        CHECK (stable_team IN ('A','B') OR stable_team IS NULL);
+    ALTER TABLE players ADD COLUMN clan_name TEXT;
+    ALTER TABLE players ADD COLUMN avatar_url TEXT;
+
+    ALTER TABLE rounds ADD COLUMN team_a_score INTEGER;
+    ALTER TABLE rounds ADD COLUMN team_b_score INTEGER;
+    ALTER TABLE rounds ADD COLUMN team_a_economy_type TEXT;
+    ALTER TABLE rounds ADD COLUMN team_b_economy_type TEXT;
+    ALTER TABLE rounds ADD COLUMN bomb_planted_tick INTEGER;
+    ALTER TABLE rounds ADD COLUMN bomb_site TEXT;
+
+    ALTER TABLE utility_events ADD COLUMN stable_event_key TEXT;
+    ALTER TABLE utility_events ADD COLUMN throw_pitch REAL;
+    ALTER TABLE utility_events ADD COLUMN throw_yaw REAL;
+    ALTER TABLE utility_events ADD COLUMN throw_vel_x REAL;
+    ALTER TABLE utility_events ADD COLUMN throw_vel_y REAL;
+    ALTER TABLE utility_events ADD COLUMN throw_vel_z REAL;
+    ALTER TABLE utility_events ADD COLUMN throw_is_ducking INTEGER;
+    ALTER TABLE utility_events ADD COLUMN throw_is_airborne INTEGER;
+    ALTER TABLE utility_events ADD COLUMN enemies_flashed_facing INTEGER;
+    ALTER TABLE utility_events ADD COLUMN throw_callout_id TEXT REFERENCES callouts(id);
+    ALTER TABLE utility_events ADD COLUMN landing_callout_id TEXT REFERENCES callouts(id);
+    ALTER TABLE utility_events ADD COLUMN utility_score REAL;
+    CREATE INDEX idx_events_stable_key ON utility_events(stable_event_key)
+        WHERE stable_event_key IS NOT NULL;
+
+    DROP VIEW utility_events_supported;
+    CREATE VIEW utility_events_supported AS
+    SELECT e.id, e.match_id, m.parser_capability, m.effect_attribution_version,
+           e.stable_event_key,
+           e.round_number, e.utility_type, e.thrower_steamid, e.thrower_name, e.thrower_team,
+           e.observer_slot, e.throw_tick, e.throw_time, e.throw_x, e.throw_y, e.throw_z,
+           e.throw_pitch, e.throw_yaw, e.throw_vel_x, e.throw_vel_y, e.throw_vel_z,
+           e.throw_is_ducking, e.throw_is_airborne,
+           e.throw_callout_id, e.landing_callout_id, e.utility_score,
+           e.detonate_tick, e.detonate_x, e.detonate_y, e.detonate_z,
+           e.land_x, e.land_y, e.land_z, e.trajectory, e.bounces, e.projectile_entity_id,
+           e.blind_attribution_complete, e.damage_attribution_complete,
+           e.kill_attribution_complete, e.assist_attribution_complete,
+           CASE WHEN m.parser_capability = 'grenade-only-v1' OR m.effect_attribution_version IS NOT 2 OR e.blind_attribution_complete != 1 THEN NULL ELSE e.blind_enemy_duration END AS blind_enemy_duration,
+           CASE WHEN m.parser_capability = 'grenade-only-v1' OR m.effect_attribution_version IS NOT 2 OR e.blind_attribution_complete != 1 THEN NULL ELSE e.blind_team_duration END AS blind_team_duration,
+           CASE WHEN m.parser_capability = 'grenade-only-v1' OR m.effect_attribution_version IS NOT 2 OR e.blind_attribution_complete != 1 THEN NULL ELSE e.enemies_blinded END AS enemies_blinded,
+           CASE WHEN m.parser_capability = 'grenade-only-v1' OR m.effect_attribution_version IS NOT 2 OR e.blind_attribution_complete != 1 THEN NULL ELSE e.enemies_flashed_facing END AS enemies_flashed_facing,
+           CASE WHEN m.parser_capability = 'grenade-only-v1' OR m.effect_attribution_version IS NOT 2 OR e.blind_attribution_complete != 1 THEN NULL ELSE e.teammates_blinded END AS teammates_blinded,
+           CASE WHEN m.parser_capability = 'grenade-only-v1' OR m.effect_attribution_version IS NOT 2 OR e.damage_attribution_complete != 1 THEN NULL ELSE e.damage_enemy END AS damage_enemy,
+           CASE WHEN m.parser_capability = 'grenade-only-v1' OR m.effect_attribution_version IS NOT 2 OR e.damage_attribution_complete != 1 THEN NULL ELSE e.damage_team END AS damage_team,
+           CASE WHEN m.parser_capability = 'grenade-only-v1' OR m.effect_attribution_version IS NOT 2 OR e.kill_attribution_complete != 1 THEN NULL ELSE e.kills END AS kills,
+           CASE WHEN m.parser_capability = 'grenade-only-v1' OR m.effect_attribution_version IS NOT 2 OR e.assist_attribution_complete != 1 THEN NULL ELSE e.flash_assists END AS flash_assists,
+           e.nearby_players, e.round_winner, e.favorite
+    FROM utility_events e JOIN matches m ON m.id = e.match_id;
+    "#,
+    // v13 - packed 2D positions (little-endian v1 blobs), shots, grenade buys,
+    // player_match_stats rollup, and unified import_jobs with unique active path (Trap T-49).
+    r#"
+    CREATE TABLE packed_player_positions (
+        match_id INTEGER NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+        round_number INTEGER NOT NULL,
+        steamid TEXT NOT NULL,
+        name TEXT NOT NULL,
+        format_version INTEGER NOT NULL DEFAULT 1,
+        sample_count INTEGER NOT NULL,
+        ticks_blob BLOB NOT NULL,
+        x_blob BLOB NOT NULL,
+        y_blob BLOB NOT NULL,
+        z_blob BLOB NOT NULL,
+        yaw_blob BLOB NOT NULL,
+        flags_blob BLOB NOT NULL,
+        state_ticks_blob BLOB NOT NULL,
+        state_blob BLOB NOT NULL,
+        PRIMARY KEY (match_id, round_number, steamid)
+    );
+
+    CREATE TABLE packed_grenade_positions (
+        match_id INTEGER NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+        round_number INTEGER NOT NULL,
+        trajectory_index INTEGER NOT NULL,
+        entity_id INTEGER NOT NULL,
+        grenade_type TEXT,
+        thrower_steamid TEXT,
+        format_version INTEGER NOT NULL DEFAULT 1,
+        sample_count INTEGER NOT NULL,
+        ticks_blob BLOB NOT NULL,
+        xyz_blob BLOB NOT NULL,
+        PRIMARY KEY (match_id, round_number, trajectory_index)
+    );
+
+    CREATE TABLE shots (
+        match_id INTEGER NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+        round_number INTEGER NOT NULL,
+        tick INTEGER NOT NULL,
+        shooter_steamid TEXT NOT NULL,
+        weapon TEXT NOT NULL,
+        fire_mode INTEGER NOT NULL DEFAULT -1,
+        x REAL, y REAL, z REAL,
+        pitch REAL, yaw REAL
+    );
+    CREATE INDEX idx_shots_match_round ON shots(match_id, round_number, tick);
+
+    CREATE TABLE grenade_buys (
+        match_id INTEGER NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+        round_number INTEGER NOT NULL,
+        steamid TEXT NOT NULL,
+        utility_type TEXT NOT NULL,
+        count INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (match_id, round_number, steamid, utility_type)
+    );
+
+    CREATE TABLE player_match_stats (
+        match_id INTEGER NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+        steamid TEXT NOT NULL,
+        stable_team TEXT CHECK (stable_team IN ('A','B') OR stable_team IS NULL),
+        kills INTEGER,
+        deaths INTEGER,
+        assists INTEGER,
+        adr REAL,
+        kast REAL,
+        hs_pct REAL,
+        opening_kills INTEGER,
+        opening_deaths INTEGER,
+        trade_kills INTEGER,
+        clutches_won INTEGER,
+        avg_time_to_damage_ms REAL,
+        avg_time_to_kill_ms REAL,
+        rating_version TEXT,
+        rating_value REAL,
+        PRIMARY KEY (match_id, steamid)
+    );
+
+    CREATE TABLE IF NOT EXISTS import_jobs (
+        id INTEGER PRIMARY KEY,
+        demo_path TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('queued','running','completed','failed','cancelled')),
+        recovered INTEGER NOT NULL DEFAULT 0,
+        receipt TEXT,
+        error TEXT,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_import_jobs_active_path
+        ON import_jobs(demo_path)
+        WHERE state IN ('queued','running');
+    "#,
+    // v14 - DailyCsNades & publishing domain tables. maps, teams, and callouts
+    // already exist from v12 so FK checks never fail on intermediate versions.
+    r#"
+    CREATE TABLE IF NOT EXISTS maps (
+        id TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        competitive_status TEXT NOT NULL DEFAULT 'other'
+            CHECK (competitive_status IN ('active','recent','other')),
+        pos_x REAL NOT NULL,
+        pos_y REAL NOT NULL,
+        scale REAL NOT NULL,
+        radar_size INTEGER NOT NULL DEFAULT 1024,
+        radar_layers_json TEXT NOT NULL DEFAULT '[]'
+    );
+
+    CREATE TABLE IF NOT EXISTS teams (
+        id TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        aliases_json TEXT NOT NULL DEFAULT '[]'
+    );
+
+    CREATE TABLE IF NOT EXISTS callouts (
+        id TEXT PRIMARY KEY,
+        map_id TEXT NOT NULL REFERENCES maps(id),
+        place_name TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        broad_area TEXT,
+        UNIQUE (map_id, place_name)
+    );
+
+    CREATE TABLE player_teams (
+        match_id INTEGER NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+        steamid TEXT NOT NULL,
+        team_id TEXT REFERENCES teams(id),
+        source TEXT NOT NULL CHECK (source IN ('demo-clan','manual','capture-audit','side-cluster','match-opponent','override','unresolved')),
+        PRIMARY KEY (match_id, steamid)
+    );
+
+    CREATE TABLE capture_clips (
+        id INTEGER PRIMARY KEY,
+        event_id INTEGER NOT NULL REFERENCES utility_events(id) ON DELETE CASCADE,
+        stable_event_key TEXT NOT NULL,
+        set_id TEXT,
+        camera_role TEXT NOT NULL CHECK (camera_role IN ('player_pov','projectile','third_person_reference','radar_pip','composite')),
+        finalized_segment_relpath TEXT,
+        segment_sha256 TEXT,
+        duration_seconds REAL,
+        qc_status TEXT NOT NULL DEFAULT 'pending' CHECK (qc_status IN ('pending','approved','rejected')),
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_capture_clips_event ON capture_clips(event_id);
+
+    CREATE TABLE published_videos (
+        id TEXT PRIMARY KEY,
+        youtube_id TEXT UNIQUE,
+        format TEXT NOT NULL CHECK (format IN ('longform','short')),
+        title TEXT NOT NULL,
+        player_steamid TEXT NOT NULL,
+        player_name TEXT NOT NULL,
+        primary_match_id INTEGER NOT NULL REFERENCES matches(id),
+        match_ids_json TEXT NOT NULL DEFAULT '[]',
+        map_id TEXT NOT NULL REFERENCES maps(id),
+        team_id TEXT REFERENCES teams(id),
+        published_at TEXT,
+        approval_state TEXT NOT NULL DEFAULT 'draft'
+            CHECK (approval_state IN ('draft','approved','published','unlisted','archived')),
+        longform_project_sha256 TEXT,
+        planned_duration_seconds REAL,
+        intro_duration_seconds REAL NOT NULL DEFAULT 0,
+        outro_duration_seconds REAL NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE published_video_events (
+        video_id TEXT NOT NULL REFERENCES published_videos(id) ON DELETE CASCADE,
+        event_id INTEGER NOT NULL REFERENCES utility_events(id) ON DELETE CASCADE,
+        sequence_order INTEGER NOT NULL,
+        start_offset_seconds INTEGER NOT NULL,
+        rendered_duration_seconds REAL NOT NULL,
+        PRIMARY KEY (video_id, event_id)
+    );
+    "#,
 ];
 
 pub fn open(path: &Path) -> AppResult<Connection> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    let existed = path.is_file();
     let conn = Connection::open(path)?;
     configure(&conn)?;
+    if existed {
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version > 0 && version < MIGRATIONS.len() as i64 {
+            let backup_dir = path
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join("backups");
+            let reason = format!("pre-migrate-v{version}-to-v{}", MIGRATIONS.len());
+            let _ = backup_database(&conn, &backup_dir, &reason)?;
+            let _ = prune_backups(&backup_dir, DEFAULT_BACKUP_KEEP)?;
+        }
+    }
     migrate(&conn)?;
     Ok(conn)
+}
+
+/// Write a dated, consistent SQLite snapshot using `VACUUM INTO` (Trap T-61).
+pub fn backup_database(conn: &Connection, backup_dir: &Path, reason: &str) -> AppResult<PathBuf> {
+    std::fs::create_dir_all(backup_dir)?;
+    let safe_reason: String = reason
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+    let mut candidate = backup_dir.join(format!("demostrike-{stamp}-{safe_reason}.sqlite"));
+    let mut suffix = 1_u32;
+    while candidate.exists() {
+        candidate = backup_dir.join(format!("demostrike-{stamp}-{safe_reason}-{suffix}.sqlite"));
+        suffix += 1;
+    }
+    let target = candidate.to_string_lossy().replace('\'', "''");
+    conn.execute(&format!("VACUUM INTO '{target}'"), [])?;
+    Ok(candidate)
+}
+
+/// Keep the newest `keep_last` automatic backups. Export snapshots (filenames
+/// containing `export`) are never deleted by automatic pruning (Trap T-61).
+pub fn prune_backups(backup_dir: &Path, keep_last: usize) -> AppResult<usize> {
+    if !backup_dir.is_dir() {
+        return Ok(0);
+    }
+    let mut entries: Vec<(String, PathBuf)> = std::fs::read_dir(backup_dir)?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.is_file())
+        .filter_map(|p| {
+            let name = p.file_name()?.to_string_lossy().into_owned();
+            if name.starts_with("demostrike-")
+                && name.ends_with(".sqlite")
+                && !name.to_ascii_lowercase().contains("export")
+            {
+                Some((name, p))
+            } else {
+                None
+            }
+        })
+        .collect();
+    entries.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut removed = 0usize;
+    for (_, path) in entries.into_iter().skip(keep_last) {
+        std::fs::remove_file(path)?;
+        removed += 1;
+    }
+    Ok(removed)
+}
+
+/// Restore a backup snapshot into `target_path` by replacing the live file after
+/// verifying the backup opens cleanly with SQLite.
+pub fn restore_backup(backup_path: &Path, target_path: &Path) -> AppResult<()> {
+    if !backup_path.is_file() {
+        return Err(AppError::NotFound(format!(
+            "backup file not found: {}",
+            backup_path.display()
+        )));
+    }
+    let check = Connection::open_with_flags(backup_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let integrity: String = check.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
+    if !integrity.eq_ignore_ascii_case("ok") {
+        return Err(AppError::Invalid(format!(
+            "backup failed quick_check: {integrity}"
+        )));
+    }
+    drop(check);
+    if let Some(parent) = target_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    for suffix in ["-wal", "-shm"] {
+        let sidecar = PathBuf::from(format!("{}{suffix}", target_path.display()));
+        if sidecar.exists() {
+            let _ = std::fs::remove_file(sidecar);
+        }
+    }
+    std::fs::copy(backup_path, target_path)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -331,7 +709,7 @@ pub fn open_in_memory() -> AppResult<Connection> {
 fn configure(conn: &Connection) -> AppResult<()> {
     // journal_mode returns a row, so it can't go through execute_batch.
     let _mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
-    conn.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
+    conn.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")?;
     Ok(())
 }
 
@@ -573,11 +951,227 @@ mod capability_migration_tests {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .unwrap();
-        assert_eq!(version, 11);
+        assert_eq!(version, 14);
         assert_eq!(bomb_capability, None);
         assert_eq!(player, "preserved");
         assert_eq!(combat, 0);
         assert_eq!(raw_combat, 0);
         assert_eq!(annotations, (1, 1, 1, 1));
+    }
+
+    #[test]
+    fn v10_and_v11_migrate_to_v14_and_matches_insert_delete_work_with_fk_on() {
+        for start_ver in [10_usize, 11_usize] {
+            let conn = Connection::open_in_memory().unwrap();
+            configure(&conn).unwrap();
+            for sql in &MIGRATIONS[..start_ver] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", start_ver as i64)
+                .unwrap();
+            conn.execute(
+                "INSERT INTO matches (id,file_path,file_name,map_name,tick_rate,imported_at)
+                 VALUES (42,'C:/legacy.dem','legacy.dem','de_inferno',64,'2026-10-08')",
+                [],
+            )
+            .unwrap();
+            migrate(&conn).unwrap();
+            let version: i64 = conn
+                .pragma_query_value(None, "user_version", |r| r.get(0))
+                .unwrap();
+            assert_eq!(version, SCHEMA_VERSION);
+
+            // Trap T-10: insert + delete into matches must succeed with foreign_keys = ON.
+            conn.execute(
+                "INSERT INTO matches (id,file_path,file_name,map_name,tick_rate,imported_at,parent_demo_sha256,upgrade_tool)
+                 VALUES (1005,'C:/derived.dem','derived.dem','de_inferno',64,'2026-12-25','abc','cs2-demo-upgrade-1.1.1')",
+                [],
+            )
+            .unwrap();
+            let deleted = conn.execute("DELETE FROM matches WHERE id = 1005", []).unwrap();
+            assert_eq!(deleted, 1);
+            let legacy_exists: i64 = conn
+                .query_row("SELECT COUNT(*) FROM matches WHERE id = 42", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(legacy_exists, 1);
+
+            // capture_clips allows radar_pip camera role.
+            conn.execute(
+                "INSERT INTO utility_events (id,match_id,round_number,utility_type,thrower_steamid,thrower_name,thrower_team,throw_tick,throw_x,throw_y,throw_z)
+                 VALUES (1000001,42,1,'smoke','s1','p','CT',100,1,2,3)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO capture_clips (event_id,stable_event_key,camera_role,created_at)
+                 VALUES (1000001,'key:1:100:s1:smoke','radar_pip','2026-12-25')",
+                [],
+            )
+            .unwrap();
+            // Deleting match cascades cleanly through FK constraints.
+            conn.execute("DELETE FROM matches WHERE id = 42", []).unwrap();
+        }
+    }
+
+    #[test]
+    fn id_floor_starts_new_matches_at_1001_and_events_at_1000001() {
+        let mut conn = open_in_memory().unwrap();
+        let analyzed = crate::analysis::build_match(&serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "header": {"mapName": "de_inferno", "serverName": null, "demoTicks": 6400, "playbackTime": 100.0},
+            "players": [{"steamid": "76561198000000001", "name": "Alice"}],
+            "roundEvents": [
+                {"kind": "round_start", "tick": 100, "round": 1},
+                {"kind": "round_freeze_end", "tick": 200, "round": 1},
+                {"kind": "round_end", "tick": 2000, "round": 1, "winner": "CT"}
+            ],
+            "throws": [{
+                "tick": 500, "round": 1, "utility": "smoke",
+                "steamid": "76561198000000001", "name": "Alice", "team": "CT",
+                "observerSlot": 1, "x": 10.0, "y": 20.0, "z": 30.0,
+                "throwPitch": -12.5, "throwYaw": 84.25,
+                "throwVelX": 1.0, "throwVelY": 2.0, "throwVelZ": 3.0,
+                "throwIsDucking": true, "throwIsAirborne": false,
+                "lastPlaceName": "Banana"
+            }],
+            "detonations": [{"kind": "smoke", "tick": 700, "round": 1, "entityId": 42, "steamid": "76561198000000001", "x": 100.0, "y": 200.0, "z": 30.0}],
+            "trajectories": [{"entityId": 42, "type": "smoke", "steamid": "76561198000000001", "name": "Alice", "points": [[500.0, 10.0, 20.0, 30.0], [700.0, 100.0, 200.0, 30.0]]}]
+        })).unwrap());
+        let match_id = queries::insert_match_with_source_hash(
+            &mut conn,
+            "C:/demos/floor.dem",
+            &analyzed,
+            "native-combat-full-v2",
+            Some(&"a".repeat(64)),
+            || false,
+            || Ok(()),
+        )
+        .unwrap();
+        assert_eq!(match_id, queries::MIN_NEW_MATCH_ID);
+        let events = queries::query_events(&conn, &Default::default()).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].id, queries::MIN_NEW_EVENT_ID);
+        let detail = queries::get_event_detail(&conn, events[0].id).unwrap();
+        assert_eq!(detail.throw_pitch, Some(-12.5));
+        assert_eq!(detail.throw_yaw, Some(84.25));
+        assert_eq!(detail.throw_is_ducking, Some(true));
+        assert_eq!(detail.throw_is_airborne, Some(false));
+        assert_eq!(detail.throw_callout_id.as_deref(), Some("de_inferno:banana"));
+        assert!(detail
+            .stable_event_key
+            .as_deref()
+            .unwrap()
+            .starts_with("aaaaaaaaaaaaaaaa:1:500:76561198000000001:smoke"));
+    }
+
+    #[test]
+    fn dated_vacuum_into_backup_restores_and_preserves_export_snapshots() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("demostrike.sqlite");
+        let backup_dir = dir.path().join("backups");
+        let mut conn = open(&db_path).unwrap();
+        let analyzed = crate::analysis::build_match(&serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "header": {"mapName": "de_mirage", "serverName": null, "demoTicks": 6400, "playbackTime": 100.0},
+            "players": [{"steamid": "s1", "name": "Bob"}],
+            "roundEvents": [{"kind": "round_start", "tick": 10, "round": 1}, {"kind": "round_end", "tick": 500, "round": 1, "winner": "T"}]
+        })).unwrap());
+        let match_id = queries::insert_match(&mut conn, "C:/demos/m.dem", &analyzed).unwrap();
+        let export_backup = backup_database(&conn, &backup_dir, "dcn-export").unwrap();
+        let mut auto_backups = Vec::new();
+        for i in 0..12 {
+            auto_backups.push(backup_database(&conn, &backup_dir, &format!("import-{i:02}")).unwrap());
+        }
+        let pruned = prune_backups(&backup_dir, DEFAULT_BACKUP_KEEP).unwrap();
+        assert_eq!(pruned, 2);
+        assert!(export_backup.is_file(), "export snapshots must never be pruned");
+
+        let restored_path = dir.path().join("restored.sqlite");
+        restore_backup(auto_backups.last().unwrap(), &restored_path).unwrap();
+        let restored = open(&restored_path).unwrap();
+        let restored_ids: Vec<i64> = restored
+            .prepare("SELECT id FROM matches")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(restored_ids, vec![match_id]);
+    }
+
+    #[test]
+    fn csthrowback_import_and_in_place_enrichment_keep_ids_and_reject_wrong_demo() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy_path = dir.path().join("csthrowback.db");
+        let legacy = Connection::open(&legacy_path).unwrap();
+        legacy.execute_batch(MIGRATIONS[0]).unwrap();
+        legacy.pragma_update(None, "user_version", 1).unwrap();
+        legacy.execute_batch(
+            "INSERT INTO matches (id,file_path,file_name,map_name,tick_rate,duration_ticks,rounds_count,score_ct,score_t,imported_at)
+             VALUES (1,'C:/old/inferno.dem','inferno.dem','de_inferno',64,6400,1,1,0,'2026-07-01');
+             INSERT INTO players (match_id,steamid,name) VALUES (1,'76561198000000001','Alice');
+             INSERT INTO rounds (match_id,round_number,start_tick,end_tick,winner) VALUES (1,1,100,2000,'CT');
+             INSERT INTO utility_events (id,match_id,round_number,utility_type,thrower_steamid,thrower_name,thrower_team,throw_tick,throw_x,throw_y,throw_z,trajectory,bounces,favorite)
+             VALUES (1,1,1,'smoke','76561198000000001','Alice','CT',500,10,20,30,'[]','[]',1);
+             INSERT INTO tags (id,name) VALUES (1,'exec');
+             INSERT INTO event_tags (event_id,tag_id) VALUES (1,1);",
+        ).unwrap();
+        drop(legacy);
+
+        let mut target = open_in_memory().unwrap();
+        let imported = legacy_import::import_csthrowback_db(&legacy_path, &mut target).unwrap();
+        assert_eq!(imported.matches_imported, vec![(1, 1001)]);
+        assert_eq!(imported.events_imported, 1);
+        let events = queries::query_events(&target, &Default::default()).unwrap();
+        assert_eq!(events[0].id, 1_000_001);
+        assert!(events[0].favorite);
+        assert_eq!(events[0].tags, vec!["exec"]);
+        assert!(!events[0].has_trajectory);
+
+        // Wrong demo (different map) must be refused without modifying existing match.
+        let wrong = crate::analysis::build_match(&serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "header": {"mapName": "de_mirage", "serverName": null, "demoTicks": 6400, "playbackTime": 100.0},
+            "players": [{"steamid": "76561198000000001", "name": "Alice"}]
+        })).unwrap());
+        assert!(legacy_import::enrich_match_in_place(
+            &mut target, 1001, &"b".repeat(64), "native-combat-full-v2", &wrong
+        ).is_err());
+
+        // Matching demo enriches event 1_000_001 in place within 32 ticks with zero duplicates.
+        let matching = crate::analysis::build_match(&serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "header": {"mapName": "de_inferno", "serverName": null, "demoTicks": 6400, "playbackTime": 100.0},
+            "players": [{"steamid": "76561198000000001", "name": "Alice"}],
+            "roundEvents": [
+                {"kind": "round_start", "tick": 100, "round": 1},
+                {"kind": "round_end", "tick": 2000, "round": 1, "winner": "CT"}
+            ],
+            "throws": [{
+                "tick": 506, "round": 1, "utility": "smoke",
+                "steamid": "76561198000000001", "name": "Alice", "team": "CT",
+                "observerSlot": 3, "x": 10.0, "y": 20.0, "z": 30.0,
+                "throwPitch": -8.0, "throwYaw": 42.0, "lastPlaceName": "Mid"
+            }],
+            "detonations": [{"kind": "smoke", "tick": 706, "round": 1, "entityId": 99, "steamid": "76561198000000001", "x": 200.0, "y": 300.0, "z": 30.0}],
+            "trajectories": [{"entityId": 99, "type": "smoke", "steamid": "76561198000000001", "name": "Alice", "points": [[506.0, 10.0, 20.0, 30.0], [706.0, 200.0, 300.0, 30.0]]}]
+        })).unwrap());
+        let report = legacy_import::enrich_match_in_place(
+            &mut target, 1001, &"c".repeat(64), "native-combat-full-v2", &matching
+        ).unwrap();
+        assert_eq!(report.matched_count, 1);
+        assert!(report.unmatched_existing_ids.is_empty());
+        assert_eq!(queries::query_events(&target, &Default::default()).unwrap().len(), 1);
+        let detail = queries::get_event_detail(&target, 1_000_001).unwrap();
+        assert_eq!(detail.trajectory.len(), 2);
+        assert_eq!(detail.observer_slot, Some(3));
+        assert_eq!(detail.throw_pitch, Some(-8.0));
+        assert_eq!(detail.throw_callout_id.as_deref(), Some("de_inferno:mid"));
+        assert!(detail.summary.favorite);
+        assert_eq!(detail.summary.tags, vec!["exec"]);
+        let hash: String = target
+            .query_row("SELECT source_sha256 FROM matches WHERE id = 1001", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(hash, "c".repeat(64));
     }
 }

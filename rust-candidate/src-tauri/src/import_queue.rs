@@ -21,7 +21,10 @@ const CREATE_QUEUE_TABLE: &str = "CREATE TABLE IF NOT EXISTS import_jobs (
     receipt TEXT,
     error TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-);";
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_import_jobs_active_path
+    ON import_jobs(demo_path)
+    WHERE state IN ('queued','running');";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -45,9 +48,10 @@ pub struct ImportQueue {
 impl ImportQueue {
     pub fn new(directory: &Path) -> Result<Self, String> {
         std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+        let canonical_db = directory.join("demostrike.sqlite");
         let queue = Self {
-            database: directory.join("demostrike-import-queue.sqlite"),
-            library: directory.join("demostrike-library.sqlite"),
+            database: canonical_db.clone(),
+            library: canonical_db,
             active: AtomicBool::new(false),
             current: Mutex::new(None),
         };
@@ -101,6 +105,9 @@ impl ImportQueue {
 
     fn open(&self) -> Result<Connection, String> {
         let connection = Connection::open(&self.database).map_err(|error| error.to_string())?;
+        let _mode: String = connection
+            .query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))
+            .map_err(|error| error.to_string())?;
         connection
             .busy_timeout(Duration::from_secs(5))
             .map_err(|error| error.to_string())?;
@@ -161,21 +168,44 @@ impl ImportQueue {
         if demo_path.is_empty() {
             return Err("Choose a CS2 .dem file first.".into());
         }
-        let connection = self.open()?;
-        let existing: Option<i64> = connection.query_row(
-            "SELECT id FROM import_jobs WHERE demo_path = ?1 AND state IN ('queued','running') ORDER BY id LIMIT 1",
-            [&demo_path], |row| row.get(0),
-        ).optional().map_err(|error| error.to_string())?;
-        let id = if let Some(id) = existing {
-            id
-        } else {
-            connection
-                .execute(
+        let mut connection = self.open()?;
+        let id = {
+            // Trap T-49: BEGIN IMMEDIATE + UNIQUE partial index on active demo_path
+            // eliminates the check-then-insert race across concurrent callers.
+            let tx = connection
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(|error| error.to_string())?;
+            let existing: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM import_jobs WHERE demo_path = ?1 AND state IN ('queued','running') ORDER BY id LIMIT 1",
+                    [&demo_path],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|error| error.to_string())?;
+            let id = if let Some(id) = existing {
+                id
+            } else {
+                match tx.execute(
                     "INSERT INTO import_jobs(demo_path,state) VALUES (?1,'queued')",
                     [&demo_path],
-                )
-                .map_err(|error| error.to_string())?;
-            connection.last_insert_rowid()
+                ) {
+                    Ok(_) => tx.last_insert_rowid(),
+                    Err(rusqlite::Error::SqliteFailure(err, _))
+                        if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+                    {
+                        tx.query_row(
+                            "SELECT id FROM import_jobs WHERE demo_path = ?1 AND state IN ('queued','running') ORDER BY id LIMIT 1",
+                            [&demo_path],
+                            |row| row.get(0),
+                        )
+                        .map_err(|error| error.to_string())?
+                    }
+                    Err(error) => return Err(error.to_string()),
+                }
+            };
+            tx.commit().map_err(|error| error.to_string())?;
+            id
         };
         let job = Self::read_job(&connection, id)?;
         self.start();
@@ -534,7 +564,7 @@ mod tests {
     #[test]
     fn legacy_queue_schema_migrates_without_losing_jobs() {
         let temporary = tempfile::tempdir().unwrap();
-        let database = temporary.path().join("demostrike-import-queue.sqlite");
+        let database = temporary.path().join("demostrike.sqlite");
         let connection = Connection::open(&database).unwrap();
         connection
             .execute_batch(
@@ -633,9 +663,50 @@ mod tests {
             "cancelled"
         );
         assert!(
-            !queue.library.exists(),
-            "cancelled source must not create a match library"
+            !queue.library.exists()
+                || Connection::open(&queue.library)
+                    .unwrap()
+                    .query_row(
+                        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='matches'",
+                        [],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .unwrap()
+                    == 0,
+            "cancelled source must not create a matches table"
         );
+    }
+
+    #[test]
+    fn sixteen_concurrent_enqueues_create_single_active_job() {
+        let temporary = tempfile::tempdir().unwrap();
+        let queue = Arc::new(ImportQueue::new(temporary.path()).unwrap());
+        // Prevent the background worker from draining before all 16 threads finish.
+        queue.active.store(true, Ordering::Release);
+        let barrier = Arc::new(std::sync::Barrier::new(16));
+        let handles: Vec<_> = (0..16)
+            .map(|_| {
+                let q = Arc::clone(&queue);
+                let b = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    b.wait();
+                    q.enqueue("C:/demos/concurrent-race.dem".into()).unwrap().id
+                })
+            })
+            .collect();
+        let ids: std::collections::HashSet<i64> =
+            handles.into_iter().map(|h| h.join().unwrap()).collect();
+        assert_eq!(ids.len(), 1, "16 concurrent enqueues must return 1 job ID");
+        let count: i64 = queue
+            .open()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM import_jobs WHERE demo_path = 'C:/demos/concurrent-race.dem'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1, "exactly one import_jobs row may exist");
     }
 
     #[test]

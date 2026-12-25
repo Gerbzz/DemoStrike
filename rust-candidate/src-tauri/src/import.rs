@@ -82,7 +82,7 @@ pub async fn csdm_import_demo(
         .path()
         .app_data_dir()
         .map_err(|error| error.to_string())?
-        .join("demostrike-library.sqlite");
+        .join("demostrike.sqlite");
     tauri::async_runtime::spawn_blocking(move || {
         let demo = Path::new(&demo_path);
         import_native(demo, &library)

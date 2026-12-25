@@ -8,7 +8,9 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { chromium } = require('playwright-core');
 
-const appPath = path.resolve(__dirname, '../src-tauri/target/release/demostrike-rust-candidate.exe');
+const appPath = process.env.CARGO_TARGET_DIR
+  ? path.join(process.env.CARGO_TARGET_DIR, 'release/demostrike-rust-candidate.exe')
+  : path.resolve(__dirname, '../src-tauri/target/release/demostrike-rust-candidate.exe');
 const outputDir = path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'demostrike-original');
 const demoPath = path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'demostrike-smoke', 'synthetic-restart-intent.dem');
 const cdpUrl = 'http://127.0.0.1:19375';

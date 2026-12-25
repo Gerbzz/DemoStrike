@@ -38,4 +38,12 @@ assert "npm run tauri -- build --config src-tauri/tauri.upstream.smoke.conf.json
 assert "EXPECT_FEATURE_FREE: '1'" in workflow
 assert original_normal["app"]["security"]["csp"] == normal["app"]["security"]["csp"]
 assert original_smoke["app"]["security"]["csp"] == normal["app"]["security"]["csp"]
-print("PASS: normal Tauri windows have no CDP flags; both hosted smoke windows bind loopback with distinct data")
+assert normal["identifier"] == "com.demostrike.app"
+assert original_normal["identifier"] == "com.demostrike.app"
+assert original_smoke["identifier"] == "com.demostrike.app"
+assert normal["build"]["frontendDist"] == "../ported/dist"
+assert "media-src 'self' asset: http://asset.localhost" in normal["app"]["security"]["csp"]
+assert "img-src 'self' data: asset: http://asset.localhost" in normal["app"]["security"]["csp"]
+assert normal["app"]["security"]["assetProtocol"]["enable"] is True
+assert normal["app"]["security"]["assetProtocol"]["scope"], "assetProtocol scope must restrict access"
+print("PASS: unified com.demostrike.app config, scoped asset protocol, no CDP flags in normal windows; smoke windows bind loopback with distinct data")

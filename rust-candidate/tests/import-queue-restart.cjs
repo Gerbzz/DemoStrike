@@ -11,7 +11,9 @@ const { chromium } = require('playwright-core');
 const temporary = process.env.RUNNER_TEMP || os.tmpdir();
 const sourcePath = path.join(temporary, 'ancient', 'public-cs2-fixture.dem');
 const outputDir = path.join(temporary, 'demostrike-queue-restart');
-const appPath = path.resolve(__dirname, '../src-tauri/target/release/demostrike-rust-candidate.exe');
+const appPath = process.env.CARGO_TARGET_DIR
+  ? path.join(process.env.CARGO_TARGET_DIR, 'release/demostrike-rust-candidate.exe')
+  : path.resolve(__dirname, '../src-tauri/target/release/demostrike-rust-candidate.exe');
 const cdpUrl = 'http://127.0.0.1:19375';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');

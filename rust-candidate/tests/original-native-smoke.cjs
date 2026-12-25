@@ -12,7 +12,9 @@ const outputDir = path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'demostrike-
 const fixturePath = path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'demostrike-smoke', 'synthetic-library.sqlite');
 const importDemoPath = path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'demostrike-smoke', 'synthetic-combat.dem');
 const cancelDemoPath = path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'demostrike-smoke', 'synthetic-cancel.dem');
-const appPath = path.resolve(__dirname, '../src-tauri/target/release/demostrike-rust-candidate.exe');
+const appPath = process.env.CARGO_TARGET_DIR
+  ? path.join(process.env.CARGO_TARGET_DIR, 'release/demostrike-rust-candidate.exe')
+  : path.resolve(__dirname, '../src-tauri/target/release/demostrike-rust-candidate.exe');
 const cdpUrl = 'http://127.0.0.1:19375';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');

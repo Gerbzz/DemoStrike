@@ -9,7 +9,9 @@ const { chromium } = require('playwright-core');
 
 const outputDir = path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'demostrike-smoke');
 const fixturePath = path.join(outputDir, 'synthetic-library.sqlite');
-const appPath = path.resolve(__dirname, '../src-tauri/target/release/demostrike-rust-candidate.exe');
+const appPath = process.env.CARGO_TARGET_DIR
+  ? path.join(process.env.CARGO_TARGET_DIR, 'release/demostrike-rust-candidate.exe')
+  : path.resolve(__dirname, '../src-tauri/target/release/demostrike-rust-candidate.exe');
 const cdpPort = 19373;
 const cdpUrl = `http://127.0.0.1:${cdpPort}`;
 

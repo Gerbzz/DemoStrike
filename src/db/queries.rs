@@ -71,6 +71,114 @@ mod viewer_observation_round_tests {
     }
 }
 
+/// Published website ID floor (ADR-6 / Trap T-11).
+/// New matches always start at >= 1001 and new events at >= 1,000,001 so
+/// published website IDs (1–7310) and any unpublished rows below 1,000,000
+/// can never be overwritten or collided with.
+pub const MIN_NEW_MATCH_ID: i64 = 1001;
+pub const MIN_NEW_EVENT_ID: i64 = 1_000_001;
+
+pub fn next_match_id(conn: &Connection) -> AppResult<i64> {
+    let next: i64 = conn.query_row(
+        "SELECT MAX(COALESCE(MAX(id), 0) + 1, ?1) FROM matches",
+        params![MIN_NEW_MATCH_ID],
+        |r| r.get(0),
+    )?;
+    Ok(next)
+}
+
+pub fn next_event_id(conn: &Connection) -> AppResult<i64> {
+    let next: i64 = conn.query_row(
+        "SELECT MAX(COALESCE(MAX(id), 0) + 1, ?1) FROM utility_events",
+        params![MIN_NEW_EVENT_ID],
+        |r| r.get(0),
+    )?;
+    Ok(next)
+}
+
+/// Deterministic database-independent event identity (ADR-4):
+/// `<sha256_prefix_16>:<round>:<throw_tick>:<steamid>:<utility_type>`.
+pub fn stable_event_key(
+    source_sha256: &str,
+    round_number: i64,
+    throw_tick: i64,
+    steamid: &str,
+    utility_type: &str,
+) -> String {
+    let prefix = source_sha256
+        .chars()
+        .take(16)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    format!("{prefix}:{round_number}:{throw_tick}:{steamid}:{utility_type}")
+}
+
+fn known_map_transform(map_id: &str) -> Option<(&'static str, &'static str, f64, f64, f64)> {
+    // (display_name, competitive_status, pos_x, pos_y, scale)
+    // de_cbble uses the corrected CSDM v16 transform (Trap T-04).
+    match map_id {
+        "de_ancient" => Some(("Ancient", "active", -2953.0, 2164.0, 5.0)),
+        "de_anubis" => Some(("Anubis", "active", -2796.0, 3328.0, 5.22)),
+        "de_cache" => Some(("Cache", "recent", -2000.0, 3250.0, 5.5)),
+        "de_cbble" => Some(("Cobblestone", "other", -3615.0, 2712.0, 4.724792)),
+        "de_dust2" => Some(("Dust II", "active", -2476.0, 3239.0, 4.4)),
+        "de_inferno" => Some(("Inferno", "active", -2087.0, 3870.0, 4.9)),
+        "de_mirage" => Some(("Mirage", "active", -3230.0, 1713.0, 5.0)),
+        "de_nuke" => Some(("Nuke", "active", -3453.0, 2887.0, 7.0)),
+        "de_overpass" => Some(("Overpass", "recent", -4831.0, 1781.0, 5.2)),
+        "de_train" => Some(("Train", "active", -2308.0, 2078.0, 4.082077)),
+        "de_vertigo" => Some(("Vertigo", "recent", -3168.0, 1762.0, 4.0)),
+        _ => None,
+    }
+}
+
+fn slugify_callout(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut last_dash = false;
+    for ch in raw.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash && !out.is_empty() {
+            out.push('-');
+            last_dash = true;
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
+/// Upsert a Valve `env_cs_place` throw callout only when the map has a known
+/// radar transform so we never invent map coordinates for the FK parent row.
+pub fn upsert_callout_if_known_map(
+    conn: &Connection,
+    map_name: &str,
+    place_name: Option<&str>,
+) -> AppResult<Option<String>> {
+    let Some(place) = place_name.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let map_id = map_name.trim().to_ascii_lowercase();
+    let Some((display_name, status, pos_x, pos_y, scale)) = known_map_transform(&map_id) else {
+        return Ok(None);
+    };
+    let slug = slugify_callout(place);
+    if slug.is_empty() {
+        return Ok(None);
+    }
+    conn.execute(
+        "INSERT OR IGNORE INTO maps (id, display_name, competitive_status, pos_x, pos_y, scale)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![map_id, display_name, status, pos_x, pos_y, scale],
+    )?;
+    let callout_id = format!("{map_id}:{slug}");
+    conn.execute(
+        "INSERT OR IGNORE INTO callouts (id, map_id, place_name, display_name)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![callout_id, map_id, place, place],
+    )?;
+    Ok(Some(callout_id))
+}
+
 // ---------------------------------------------------------------- matches
 
 /// Paths and fingerprints for import identity checks. Old rows have no hash.
@@ -140,7 +248,7 @@ pub fn insert_match_with_source_hash(
         }
     };
     check_cancel()?;
-    let tx = conn.transaction()?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let existing: Option<i64> = tx
         .query_row(
             "SELECT id FROM matches WHERE file_path = ?1",
@@ -185,12 +293,14 @@ pub fn insert_match_with_source_hash(
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| file_path.to_string());
 
+    let match_id = next_match_id(&tx)?;
     tx.execute(
-        "INSERT INTO matches (file_path, file_name, map_name, tick_rate, duration_ticks,
+        "INSERT INTO matches (id, file_path, file_name, map_name, tick_rate, duration_ticks,
                               rounds_count, score_ct, score_t, imported_at, parser_capability, source_sha256,
                               effect_attribution_version)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 2)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 2)",
         params![
+            match_id,
             file_path,
             file_name,
             m.map_name,
@@ -204,7 +314,6 @@ pub fn insert_match_with_source_hash(
             source_sha256,
         ],
     )?;
-    let match_id = tx.last_insert_rowid();
 
     {
         let mut stmt = tx.prepare(
@@ -314,23 +423,41 @@ pub fn insert_match_with_source_hash(
             .map(|r| (r.round_number, r.winner.clone()))
             .collect();
 
+        let mut next_eid = next_event_id(&tx)?;
         let mut stmt = tx.prepare(
             "INSERT INTO utility_events (
-                match_id, round_number, utility_type, thrower_steamid, thrower_name, thrower_team,
+                id, match_id, round_number, utility_type, thrower_steamid, thrower_name, thrower_team,
                 observer_slot, throw_tick, throw_time, throw_x, throw_y, throw_z,
                 detonate_tick, detonate_x, detonate_y, detonate_z,
                 land_x, land_y, land_z, trajectory, bounces,
                 blind_enemy_duration, blind_team_duration, enemies_blinded, teammates_blinded,
                 damage_enemy, damage_team, kills, flash_assists, nearby_players, round_winner,
                 projectile_entity_id, blind_attribution_complete, damage_attribution_complete,
-                kill_attribution_complete, assist_attribution_complete
+                kill_attribution_complete, assist_attribution_complete,
+                stable_event_key, throw_pitch, throw_yaw, throw_vel_x, throw_vel_y, throw_vel_z,
+                throw_is_ducking, throw_is_airborne, throw_callout_id
              ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,
-                       ?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36)",
+                       ?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,
+                       ?38,?39,?40,?41,?42,?43,?44,?45,?46)",
         )?;
         let mut event_ids = Vec::with_capacity(m.events.len());
         for e in &m.events {
             check_cancel()?;
+            let event_id = next_eid;
+            next_eid += 1;
+            let event_key = source_sha256.map(|hash| {
+                stable_event_key(
+                    hash,
+                    e.round_number,
+                    e.throw_tick,
+                    &e.thrower_steamid,
+                    e.utility_type.as_str(),
+                )
+            });
+            let throw_callout_id =
+                upsert_callout_if_known_map(&tx, &m.map_name, e.last_place_name.as_deref())?;
             stmt.execute(params![
+                event_id,
                 match_id,
                 e.round_number,
                 e.utility_type.as_str(),
@@ -367,8 +494,17 @@ pub fn insert_match_with_source_hash(
                 e.damage_attribution_complete,
                 e.kill_attribution_complete,
                 e.assist_attribution_complete,
+                event_key,
+                e.throw_pitch,
+                e.throw_yaw,
+                e.throw_vel_x,
+                e.throw_vel_y,
+                e.throw_vel_z,
+                e.throw_is_ducking.map(i64::from),
+                e.throw_is_airborne.map(i64::from),
+                throw_callout_id,
             ])?;
-            event_ids.push(tx.last_insert_rowid());
+            event_ids.push(event_id);
         }
         let mut facts = tx.prepare(
             "INSERT INTO raw_effect_facts (match_id, fact_kind, source_index, raw_json,
@@ -819,7 +955,9 @@ pub fn get_event_detail(conn: &Connection, event_id: i64) -> AppResult<UtilityEv
                 e.trajectory, e.bounces, v.blind_team_duration, v.enemies_blinded,
                 v.teammates_blinded, v.damage_team, v.flash_assists, e.nearby_players,
                 r.end_reason, r.ct_equip_value, r.t_equip_value, m.tick_rate,
-                m.file_path, e.observer_slot
+                m.file_path, e.observer_slot, e.stable_event_key,
+                e.throw_pitch, e.throw_yaw, e.throw_vel_x, e.throw_vel_y, e.throw_vel_z,
+                e.throw_is_ducking, e.throw_is_airborne, e.throw_callout_id, e.landing_callout_id
          FROM utility_events e
          JOIN matches m ON m.id = e.match_id
          JOIN utility_events_supported v ON v.id = e.id
@@ -861,6 +999,16 @@ pub fn get_event_detail(conn: &Connection, event_id: i64) -> AppResult<UtilityEv
                 tick_rate: row.get(43)?,
                 demo_path: row.get(44)?,
                 observer_slot: row.get(45)?,
+                stable_event_key: row.get(46)?,
+                throw_pitch: row.get(47)?,
+                throw_yaw: row.get(48)?,
+                throw_vel_x: row.get(49)?,
+                throw_vel_y: row.get(50)?,
+                throw_vel_z: row.get(51)?,
+                throw_is_ducking: row.get::<_, Option<i64>>(52)?.map(|v| v != 0),
+                throw_is_airborne: row.get::<_, Option<i64>>(53)?.map(|v| v != 0),
+                throw_callout_id: row.get(54)?,
+                landing_callout_id: row.get(55)?,
             })
         })
         .map_err(|e| match e {
@@ -1130,7 +1278,7 @@ pub fn create_render_job(
     output_dir: &str,
 ) -> AppResult<i64> {
     validate_render_events(conn, event_ids)?;
-    let tx = conn.transaction()?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     tx.execute(
         "INSERT INTO render_jobs (status, progress, settings, output_dir, created_at)
          VALUES ('queued', 0, ?1, ?2, ?3)",
@@ -1303,6 +1451,14 @@ mod tests {
                     y: 50.0,
                     z: 0.0,
                 }),
+                throw_pitch: None,
+                throw_yaw: None,
+                throw_vel_x: None,
+                throw_vel_y: None,
+                throw_vel_z: None,
+                throw_is_ducking: None,
+                throw_is_airborne: None,
+                last_place_name: None,
                 trajectory: vec![[3000.0, 0.0, 0.0, 0.0], [3200.0, 100.0, 50.0, 0.0]],
                 bounces: vec![],
                 projectile_entity_id: Some(1),

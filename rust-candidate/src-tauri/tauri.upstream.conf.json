@@ -1,6 +1,6 @@
 {
-  "productName": "DemoStrike CS Demo Manager Port",
-  "identifier": "com.demostrike.csdmport",
+  "productName": "DemoStrike",
+  "identifier": "com.demostrike.app",
   "build": {
     "beforeBuildCommand": "",
     "frontendDist": "../ported/dist"
@@ -8,13 +8,19 @@
   "app": {
     "windows": [
       {
-        "title": "DemoStrike CS Demo Manager Port",
+        "title": "DemoStrike",
         "width": 1440,
         "height": 900,
         "minWidth": 880,
         "minHeight": 600
       }
     ],
-    "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'" }
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; media-src 'self' asset: http://asset.localhost; img-src 'self' data: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'",
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$APPDATA/captures/**", "$LOCALDATA/DemoStrike/captures/**"]
+      }
+    }
   }
 }

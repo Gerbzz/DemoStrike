@@ -1,17 +1,23 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "DemoStrike Rust Candidate",
+  "productName": "DemoStrike",
   "version": "0.1.0",
-  "identifier": "com.demostrike.candidate",
+  "identifier": "com.demostrike.app",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "",
     "devUrl": "http://127.0.0.1:1420",
-    "beforeBuildCommand": "npm run build",
-    "frontendDist": "../dist"
+    "beforeBuildCommand": "",
+    "frontendDist": "../ported/dist"
   },
   "app": {
-    "windows": [{ "title": "DemoStrike Rust Candidate", "width": 1440, "height": 900, "minWidth": 880, "minHeight": 600 }],
-    "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'" }
+    "windows": [{ "title": "DemoStrike", "width": 1440, "height": 900, "minWidth": 880, "minHeight": 600 }],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; media-src 'self' asset: http://asset.localhost; img-src 'self' data: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'",
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$APPDATA/captures/**", "$LOCALDATA/DemoStrike/captures/**"]
+      }
+    }
   },
   "bundle": { "active": false, "icon": ["icons/demostrike-approved.ico"] }
 }

@@ -8,7 +8,7 @@ use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;
 
-pub const PARSER_PROVENANCE: &str = "crates.io source2-demo 0.5.9, cs2 feature";
+pub const PARSER_PROVENANCE: &str = "crates.io source2-demo 0.5.11, cs2 feature";
 const MAX_VIEWER_POSITIONS: usize = 2_000_000;
 
 pub struct NativeGrenadeParser;
@@ -48,7 +48,7 @@ impl DemoFactsParser for NativeGrenadeParser {
         let path = path.to_path_buf();
         let control = control.clone();
         std::thread::Builder::new()
-            .name("source2-demo-0.5.9".into())
+            .name("source2-demo-0.5.11".into())
             .stack_size(16 * 1024 * 1024)
             .spawn(move || parse_demo(&path, &control))
             .map_err(|e| format!("could not start native demo parser: {e}"))?
@@ -931,10 +931,84 @@ impl GrenadeObserver {
                 let controller = controller_by_user(ctx, user)?;
                 let (steam, player_name, side) = controller_identity(controller)?;
                 let slot = userinfo_slot(ctx, user, &steam)?;
-                let [x, y, z] = origin(pawn_of(ctx, controller)?)?;
-                Some((slot, steam, player_name, side, x, y, z, game_round(ctx)?))
+                let pawn = pawn_of(ctx, controller)?;
+                let [x, y, z] = origin(pawn)?;
+                let (throw_pitch, throw_yaw) = match pawn.get_property("m_angEyeAngles") {
+                    Ok(FieldValue::Vector3D(value)) => (
+                        Some(f64::from(value[0])).filter(|v| v.is_finite()),
+                        Some(f64::from(value[1])).filter(|v| v.is_finite()),
+                    ),
+                    _ => (None, None),
+                };
+                let (throw_vel_x, throw_vel_y, throw_vel_z) =
+                    match pawn.get_property("m_vecAbsVelocity") {
+                        Ok(FieldValue::Vector3D(value)) => (
+                            Some(f64::from(value[0])).filter(|v| v.is_finite()),
+                            Some(f64::from(value[1])).filter(|v| v.is_finite()),
+                            Some(f64::from(value[2])).filter(|v| v.is_finite()),
+                        ),
+                        _ => match pawn.get_property("m_vecVelocity") {
+                            Ok(FieldValue::Vector3D(value)) => (
+                                Some(f64::from(value[0])).filter(|v| v.is_finite()),
+                                Some(f64::from(value[1])).filter(|v| v.is_finite()),
+                                Some(f64::from(value[2])).filter(|v| v.is_finite()),
+                            ),
+                            _ => (None, None, None),
+                        },
+                    };
+                let (throw_is_ducking, throw_is_airborne) = match pawn.get_property("m_fFlags") {
+                    Ok(FieldValue::Unsigned32(flags)) => {
+                        (Some((flags & (1 << 1)) != 0), Some((flags & (1 << 0)) == 0))
+                    }
+                    Ok(FieldValue::Signed32(flags)) => {
+                        (Some((flags & (1 << 1)) != 0), Some((flags & (1 << 0)) == 0))
+                    }
+                    _ => (None, None),
+                };
+                let last_place_name = match pawn.get_property("m_szLastPlaceName") {
+                    Ok(FieldValue::String(s)) if !s.trim().is_empty() => {
+                        Some(s.trim().to_string())
+                    }
+                    _ => None,
+                };
+                Some((
+                    slot,
+                    steam,
+                    player_name,
+                    side,
+                    x,
+                    y,
+                    z,
+                    game_round(ctx)?,
+                    throw_pitch,
+                    throw_yaw,
+                    throw_vel_x,
+                    throw_vel_y,
+                    throw_vel_z,
+                    throw_is_ducking,
+                    throw_is_airborne,
+                    last_place_name,
+                ))
             })();
-            if let Some((slot, steam, player_name, side, x, y, z, round)) = fact {
+            if let Some((
+                slot,
+                steam,
+                player_name,
+                side,
+                x,
+                y,
+                z,
+                round,
+                throw_pitch,
+                throw_yaw,
+                throw_vel_x,
+                throw_vel_y,
+                throw_vel_z,
+                throw_is_ducking,
+                throw_is_airborne,
+                last_place_name,
+            )) = fact
+            {
                 self.players.entry(steam.clone()).or_insert(RawPlayer {
                     steamid: steam.clone(),
                     name: player_name.clone(),
@@ -950,6 +1024,14 @@ impl GrenadeObserver {
                     x: Some(x),
                     y: Some(y),
                     z: Some(z),
+                    throw_pitch,
+                    throw_yaw,
+                    throw_vel_x,
+                    throw_vel_y,
+                    throw_vel_z,
+                    throw_is_ducking,
+                    throw_is_airborne,
+                    last_place_name,
                 });
             } else {
                 self.errors.push(format!(

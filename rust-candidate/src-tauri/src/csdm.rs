@@ -40,19 +40,19 @@ impl Store {
 
     fn database(&self) -> Result<Connection, String> {
         fs::create_dir_all(&self.root).map_err(|error| error.to_string())?;
-        let connection = Connection::open(self.root.join("csdm-library.sqlite"))
+        let connection = demostrike::db::open(&self.root.join("demostrike.sqlite"))
             .map_err(|error| format!("Could not open the local library: {error}"))?;
-        connection.execute_batch(
-            "PRAGMA foreign_keys = ON;
-             CREATE TABLE IF NOT EXISTS matches (id INTEGER PRIMARY KEY, checksum TEXT NOT NULL UNIQUE);
-             CREATE TABLE IF NOT EXISTS maps (payload TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS cameras (payload TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS tags (payload TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS faceit_accounts (payload TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS five_eplay_accounts (payload TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS renown_accounts (payload TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS ignored_steam_accounts (payload TEXT NOT NULL);",
-        ).map_err(|error| format!("Could not initialize the local library: {error}"))?;
+        connection
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS csdm_maps (payload TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS csdm_cameras (payload TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS csdm_tags (payload TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS csdm_faceit_accounts (payload TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS csdm_five_eplay_accounts (payload TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS csdm_renown_accounts (payload TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS csdm_ignored_steam_accounts (payload TEXT NOT NULL);",
+            )
+            .map_err(|error| format!("Could not initialize CSDM metadata tables: {error}"))?;
         Ok(connection)
     }
 
@@ -87,7 +87,7 @@ impl Store {
             "init-application" => {
                 let connection = self.database()?;
                 let mut statement = connection
-                    .prepare("SELECT checksum FROM matches")
+                    .prepare("SELECT COALESCE(csdm_checksum, source_sha256) FROM matches WHERE COALESCE(csdm_checksum, source_sha256) IS NOT NULL")
                     .map_err(|error| error.to_string())?;
                 let checksums = statement
                     .query_map([], |row| row.get::<_, String>(0))
@@ -96,14 +96,14 @@ impl Store {
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(json!({
                     "matchChecksums": checksums,
-                    "maps": Self::payloads(&connection, "maps")?,
-                    "cameras": Self::payloads(&connection, "cameras")?,
-                    "tags": Self::payloads(&connection, "tags")?,
+                    "maps": Self::payloads(&connection, "csdm_maps")?,
+                    "cameras": Self::payloads(&connection, "csdm_cameras")?,
+                    "tags": Self::payloads(&connection, "csdm_tags")?,
                     "settings": settings,
-                    "faceitAccounts": Self::payloads(&connection, "faceit_accounts")?,
-                    "fiveEPlayAccounts": Self::payloads(&connection, "five_eplay_accounts")?,
-                    "renownAccounts": Self::payloads(&connection, "renown_accounts")?,
-                    "ignoredSteamAccounts": Self::payloads(&connection, "ignored_steam_accounts")?,
+                    "faceitAccounts": Self::payloads(&connection, "csdm_faceit_accounts")?,
+                    "fiveEPlayAccounts": Self::payloads(&connection, "csdm_five_eplay_accounts")?,
+                    "renownAccounts": Self::payloads(&connection, "csdm_renown_accounts")?,
+                    "ignoredSteamAccounts": Self::payloads(&connection, "csdm_ignored_steam_accounts")?,
                     "analyses": [], "downloads": [], "videos": [], "isVideoQueuePaused": false
                 }))
             }
@@ -308,7 +308,8 @@ mod tests {
             .database()
             .unwrap()
             .execute(
-                "INSERT INTO matches (checksum) VALUES (?1)",
+                "INSERT INTO matches (id, file_path, file_name, map_name, tick_rate, imported_at, csdm_checksum)
+                 VALUES (1001, 'C:/real.dem', 'real.dem', 'de_mirage', 64, '2026-12-25', ?1)",
                 params!["real-checksum"],
             )
             .unwrap();

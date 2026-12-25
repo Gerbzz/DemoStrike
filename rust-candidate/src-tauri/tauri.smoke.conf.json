@@ -2,7 +2,7 @@
   "app": {
     "windows": [
       {
-        "title": "DemoStrike Rust Candidate",
+        "title": "DemoStrike",
         "width": 1440,
         "height": 900,
         "minWidth": 880,

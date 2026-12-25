@@ -141,6 +141,22 @@ pub struct RawThrow {
     pub x: Option<f64>,
     pub y: Option<f64>,
     pub z: Option<f64>,
+    #[serde(default)]
+    pub throw_pitch: Option<f64>,
+    #[serde(default)]
+    pub throw_yaw: Option<f64>,
+    #[serde(default)]
+    pub throw_vel_x: Option<f64>,
+    #[serde(default)]
+    pub throw_vel_y: Option<f64>,
+    #[serde(default)]
+    pub throw_vel_z: Option<f64>,
+    #[serde(default)]
+    pub throw_is_ducking: Option<bool>,
+    #[serde(default)]
+    pub throw_is_airborne: Option<bool>,
+    #[serde(default)]
+    pub last_place_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

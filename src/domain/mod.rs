@@ -12,20 +12,50 @@ pub enum ParserCapabilities {
     NativeCombatFlashV1,
     #[serde(rename = "native-combat-full-v2")]
     NativeCombatFullV2,
+    #[serde(rename = "native-full-v3")]
+    NativeFullV3,
     #[serde(rename = "test-synthetic-combat-v1")]
     TestSyntheticCombatV1,
 }
 
 impl ParserCapabilities {
     pub fn key(self) -> &'static str {
-        match self { Self::ReferenceRawFacts => "reference-raw-facts", Self::GrenadeAnalysisOnlyV1 => "grenade-only-v1", Self::NativeCombatFlashV1 => "native-combat-flash-v1", Self::NativeCombatFullV2 => "native-combat-full-v2", Self::TestSyntheticCombatV1 => "test-synthetic-combat-v1" }
+        match self {
+            Self::ReferenceRawFacts => "reference-raw-facts",
+            Self::GrenadeAnalysisOnlyV1 => "grenade-only-v1",
+            Self::NativeCombatFlashV1 => "native-combat-flash-v1",
+            Self::NativeCombatFullV2 => "native-combat-full-v2",
+            Self::NativeFullV3 => "native-full-v3",
+            Self::TestSyntheticCombatV1 => "test-synthetic-combat-v1",
+        }
     }
     pub fn from_key(key: &str) -> Option<Self> {
-        match key { "reference-raw-facts" => Some(Self::ReferenceRawFacts), "grenade-only-v1" => Some(Self::GrenadeAnalysisOnlyV1), "native-combat-flash-v1" => Some(Self::NativeCombatFlashV1), "native-combat-full-v2" => Some(Self::NativeCombatFullV2), "test-synthetic-combat-v1" => Some(Self::TestSyntheticCombatV1), _ => None }
+        match key {
+            "reference-raw-facts" => Some(Self::ReferenceRawFacts),
+            "grenade-only-v1" => Some(Self::GrenadeAnalysisOnlyV1),
+            "native-combat-flash-v1" => Some(Self::NativeCombatFlashV1),
+            "native-combat-full-v2" => Some(Self::NativeCombatFullV2),
+            "native-full-v3" => Some(Self::NativeFullV3),
+            "test-synthetic-combat-v1" => Some(Self::TestSyntheticCombatV1),
+            _ => None,
+        }
     }
-    pub fn supports_combat(self) -> bool { matches!(self, Self::ReferenceRawFacts | Self::NativeCombatFlashV1 | Self::NativeCombatFullV2 | Self::TestSyntheticCombatV1) }
-    pub fn supports_economy(self) -> bool { matches!(self, Self::ReferenceRawFacts) }
-    pub fn is_native(self) -> bool { !matches!(self, Self::ReferenceRawFacts | Self::TestSyntheticCombatV1) }
+    pub fn supports_combat(self) -> bool {
+        matches!(
+            self,
+            Self::ReferenceRawFacts
+                | Self::NativeCombatFlashV1
+                | Self::NativeCombatFullV2
+                | Self::NativeFullV3
+                | Self::TestSyntheticCombatV1
+        )
+    }
+    pub fn supports_economy(self) -> bool {
+        matches!(self, Self::ReferenceRawFacts | Self::NativeFullV3)
+    }
+    pub fn is_native(self) -> bool {
+        !matches!(self, Self::ReferenceRawFacts | Self::TestSyntheticCombatV1)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -181,6 +211,16 @@ pub struct UtilityEventDetail {
     pub tick_rate: f64,
     pub demo_path: String,
     pub observer_slot: Option<i64>,
+    pub stable_event_key: Option<String>,
+    pub throw_pitch: Option<f64>,
+    pub throw_yaw: Option<f64>,
+    pub throw_vel_x: Option<f64>,
+    pub throw_vel_y: Option<f64>,
+    pub throw_vel_z: Option<f64>,
+    pub throw_is_ducking: Option<bool>,
+    pub throw_is_airborne: Option<bool>,
+    pub throw_callout_id: Option<String>,
+    pub landing_callout_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
