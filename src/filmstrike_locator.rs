@@ -2,7 +2,8 @@
 //!
 //! Enforces Wave 3 rules from `PROJECT.md`:
 //! - Search order: (a) explicitly configured path, (b) sibling executable directory /
-//!   apps directory (`DEMOSTRIKE_APPS_DIR` or `C:\Dev\apps` on Windows).
+//!   apps directory (`DEMOSTRIKE_APPS_DIR`, `PWDS_STRIKE_APPS_DIR`, or `C:\Dev\apps` on Windows),
+//!   including staged `<apps_dir>\FilmStrike\` (and `<apps_dir>\ClipStrike\`) folders.
 //! - Trap T-39: never trust `--version` alone; every located executable must match its
 //!   SHA-256 digest in `build-manifest.json`.
 //! - §6.2 launch rule: pass the `.fcproj` path as a plain positional argument — NEVER
@@ -19,6 +20,8 @@ use std::process::{Child, Command};
 
 pub const BUILD_MANIFEST_FILENAME: &str = "build-manifest.json";
 pub const DEFAULT_APPS_DIR_ENV: &str = "DEMOSTRIKE_APPS_DIR";
+pub const LAUNCHER_APPS_DIR_ENV: &str = "PWDS_STRIKE_APPS_DIR";
+pub const STAGED_APP_SUBDIRS: &[&str] = &["FilmStrike", "ClipStrike"];
 
 #[cfg(windows)]
 pub const EDITOR_BINARY_CANDIDATES: &[&str] = &["filmstrike.exe", "clipstrike.exe"];
@@ -266,12 +269,22 @@ pub fn verify_binary_against_manifest(
     })
 }
 
-/// Builds the ordered list of search directories for FilmStrike binaries:
-/// 1. Explicitly configured `apps_dir`
-/// 2. Sibling directory of the current executable
-/// 3. `DEMOSTRIKE_APPS_DIR` environment variable (if set)
-/// 4. Sibling `C:\Dev\apps` fallback on Windows
-pub fn candidate_search_dirs(config: &FilmStrikeLocatorConfig) -> Vec<PathBuf> {
+fn is_staged_app_leaf(dir: &Path) -> bool {
+    dir.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|leaf| {
+            STAGED_APP_SUBDIRS
+                .iter()
+                .any(|sub| leaf.eq_ignore_ascii_case(sub))
+        })
+}
+
+fn candidate_search_dirs_with_inputs(
+    config: &FilmStrikeLocatorConfig,
+    current_exe_dir: Option<&Path>,
+    demostrike_apps_env: Option<&str>,
+    launcher_apps_env: Option<&str>,
+) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     let mut push_unique = |candidate: PathBuf| {
         if !candidate.as_os_str().is_empty() && !dirs.iter().any(|existing| existing == &candidate)
@@ -279,26 +292,65 @@ pub fn candidate_search_dirs(config: &FilmStrikeLocatorConfig) -> Vec<PathBuf> {
             dirs.push(candidate);
         }
     };
+    let push_apps_root = |root: PathBuf, push: &mut dyn FnMut(PathBuf)| {
+        if root.as_os_str().is_empty() {
+            return;
+        }
+        let already_leaf = is_staged_app_leaf(&root);
+        push(root.clone());
+        if !already_leaf {
+            for subdir in STAGED_APP_SUBDIRS {
+                push(root.join(subdir));
+            }
+        }
+    };
 
     if let Some(dir) = &config.apps_dir {
-        push_unique(dir.clone());
+        push_apps_root(dir.clone(), &mut push_unique);
     }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(parent) = exe.parent()
+    if let Some(parent) = current_exe_dir {
+        push_apps_root(parent.to_path_buf(), &mut push_unique);
+        if let Some(grandparent) = parent.parent()
+            && !grandparent.as_os_str().is_empty()
+        {
+            for subdir in STAGED_APP_SUBDIRS {
+                push_unique(grandparent.join(subdir));
+            }
+        }
+    }
+    for env_val in [demostrike_apps_env, launcher_apps_env]
+        .into_iter()
+        .flatten()
     {
-        push_unique(parent.to_path_buf());
-    }
-    if let Ok(env_dir) = std::env::var(DEFAULT_APPS_DIR_ENV) {
-        let trimmed = env_dir.trim();
+        let trimmed = env_val.trim();
         if !trimmed.is_empty() {
-            push_unique(PathBuf::from(trimmed));
+            push_apps_root(PathBuf::from(trimmed), &mut push_unique);
         }
     }
     #[cfg(windows)]
     {
-        push_unique(PathBuf::from(r"C:\Dev\apps"));
+        push_apps_root(PathBuf::from(r"C:\Dev\apps"), &mut push_unique);
     }
     dirs
+}
+
+/// Builds the ordered list of search directories for FilmStrike binaries:
+/// 1. Explicitly configured `apps_dir` (and `<apps_dir>\FilmStrike`, `<apps_dir>\ClipStrike`)
+/// 2. Sibling directory of the current executable (plus sibling `..\FilmStrike` app folder)
+/// 3. `DEMOSTRIKE_APPS_DIR` environment variable (and its `FilmStrike`/`ClipStrike` subdirs)
+/// 4. `PWDS_STRIKE_APPS_DIR` environment variable (and its `FilmStrike`/`ClipStrike` subdirs)
+/// 5. `C:\Dev\apps` (and `C:\Dev\apps\FilmStrike`, `C:\Dev\apps\ClipStrike`) on Windows
+pub fn candidate_search_dirs(config: &FilmStrikeLocatorConfig) -> Vec<PathBuf> {
+    let exe = std::env::current_exe().ok();
+    let exe_dir = exe.as_deref().and_then(Path::parent);
+    let demo_env = std::env::var(DEFAULT_APPS_DIR_ENV).ok();
+    let launcher_env = std::env::var(LAUNCHER_APPS_DIR_ENV).ok();
+    candidate_search_dirs_with_inputs(
+        config,
+        exe_dir,
+        demo_env.as_deref(),
+        launcher_env.as_deref(),
+    )
 }
 
 fn manifest_for_binary(
@@ -566,5 +618,75 @@ mod tests {
 
         let wrong_ext = PathBuf::from("assemblies/throw-1000042/notes.txt");
         assert!(build_launch_spec(&editor, &wrong_ext).is_err());
+    }
+
+    #[test]
+    fn locates_staged_filmstrike_subdirectory_under_apps_root() {
+        let apps_root = tempfile::tempdir().unwrap();
+        let staged_dir = apps_root.path().join("FilmStrike");
+        fs::create_dir_all(&staged_dir).unwrap();
+
+        let editor_name = EDITOR_BINARY_CANDIDATES[0];
+        let cli_name = CLI_BINARY_CANDIDATES[0];
+        let editor_path = staged_dir.join(editor_name);
+        let cli_path = staged_dir.join(cli_name);
+        fs::write(&editor_path, b"staged-filmstrike-desktop").unwrap();
+        fs::write(&cli_path, b"staged-filmcraft-cli").unwrap();
+
+        let editor_sha = sha256_file(&editor_path).unwrap();
+        let cli_sha = sha256_file(&cli_path).unwrap();
+        let manifest_path = write_manifest(
+            &staged_dir,
+            &[(editor_name, &editor_sha), (cli_name, &cli_sha)],
+        );
+
+        let located = locate_filmstrike(&FilmStrikeLocatorConfig {
+            apps_dir: Some(apps_root.path().to_path_buf()),
+            ..FilmStrikeLocatorConfig::default()
+        })
+        .unwrap();
+        assert_eq!(located.editor.path, editor_path);
+        assert_eq!(located.editor.sha256, editor_sha);
+        assert_eq!(located.editor.manifest_path, manifest_path);
+        assert_eq!(located.cli.path, cli_path);
+        assert_eq!(located.cli.sha256, cli_sha);
+    }
+
+    #[test]
+    fn candidate_search_dirs_probes_pwds_strike_apps_dir_and_filmstrike_subdirs() {
+        let root = tempfile::tempdir().unwrap();
+        let demo_apps = root.path().join("demo-apps");
+        let pwds_apps = root.path().join("pwds-apps");
+        let exe_dir = pwds_apps.join("DemoStrike");
+        let direct_leaf = root.path().join("FilmStrike");
+
+        let dirs = candidate_search_dirs_with_inputs(
+            &FilmStrikeLocatorConfig {
+                apps_dir: Some(direct_leaf.clone()),
+                ..FilmStrikeLocatorConfig::default()
+            },
+            Some(&exe_dir),
+            Some(&demo_apps.to_string_lossy()),
+            Some(&pwds_apps.to_string_lossy()),
+        );
+
+        // Leaf folder named FilmStrike does not redundantly nest FilmStrike/FilmStrike.
+        assert_eq!(dirs[0], direct_leaf);
+        assert!(!dirs.contains(&direct_leaf.join("FilmStrike")));
+
+        // Sibling executable folder probes <apps>/DemoStrike and <apps>/FilmStrike.
+        assert!(dirs.contains(&exe_dir));
+        assert!(dirs.contains(&pwds_apps.join("FilmStrike")));
+        assert!(dirs.contains(&pwds_apps.join("ClipStrike")));
+
+        // Both DEMOSTRIKE_APPS_DIR and PWDS_STRIKE_APPS_DIR expand root + FilmStrike subdir.
+        assert!(dirs.contains(&demo_apps));
+        assert!(dirs.contains(&demo_apps.join("FilmStrike")));
+        assert!(dirs.contains(&pwds_apps));
+
+        // Ordering: DEMOSTRIKE_APPS_DIR precedes PWDS_STRIKE_APPS_DIR root.
+        let demo_pos = dirs.iter().position(|d| d == &demo_apps).unwrap();
+        let pwds_pos = dirs.iter().position(|d| d == &pwds_apps).unwrap();
+        assert!(demo_pos < pwds_pos);
     }
 }

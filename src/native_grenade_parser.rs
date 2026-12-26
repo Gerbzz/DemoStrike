@@ -19,19 +19,21 @@ const COMPACT_FLAG_HEALTH_KNOWN: u8 = 1 << 3;
 const COMPACT_SIDE_SHIFT: u8 = 4;
 const COMPACT_SIDE_CT: u8 = 1;
 const COMPACT_SIDE_T: u8 = 2;
+const COMPACT_PLAYER_IDX_BITS: u16 = 10;
+const COMPACT_PLAYER_IDX_MASK: u16 = (1 << COMPACT_PLAYER_IDX_BITS) - 1;
+const COMPACT_MAX_PLAYERS: usize = 1 << COMPACT_PLAYER_IDX_BITS;
 
 /// Zero-allocation in-memory player frame sample (24 bytes) eliminating the
 /// legacy 2M-row `MAX_VIEWER_POSITIONS` cap on 30+ round / overtime demos.
 #[derive(Debug, Clone, Copy)]
 struct CompactPlayerSample {
     tick: u32,
-    player_idx: u16,
+    player_and_flags: u16,
     health: i16,
     x: f32,
     y: f32,
     z: f32,
     yaw: f32,
-    flags: u8,
 }
 
 impl CompactPlayerSample {
@@ -46,6 +48,7 @@ impl CompactPlayerSample {
         health: Option<i64>,
         yaw: Option<f64>,
     ) -> Self {
+        debug_assert!(usize::from(player_idx) < COMPACT_MAX_PLAYERS);
         let mut flags = 0_u8;
         if let Some(alive) = is_alive {
             flags |= COMPACT_FLAG_ALIVE_KNOWN;
@@ -73,26 +76,29 @@ impl CompactPlayerSample {
             _ => 0,
         };
         flags |= side_code << COMPACT_SIDE_SHIFT;
+        let player_and_flags =
+            (player_idx & COMPACT_PLAYER_IDX_MASK) | (u16::from(flags) << COMPACT_PLAYER_IDX_BITS);
         Self {
             tick,
-            player_idx,
+            player_and_flags,
             health: health_i16,
             x: x as f32,
             y: y as f32,
             z: z as f32,
             yaw: yaw_f32,
-            flags,
         }
     }
 
     fn into_raw_position(self, identities: &[(String, String)]) -> RawPosition {
-        let (steamid, name) = &identities[usize::from(self.player_idx)];
-        let is_alive = ((self.flags & COMPACT_FLAG_ALIVE_KNOWN) != 0)
-            .then_some((self.flags & COMPACT_FLAG_ALIVE_VALUE) != 0);
-        let health = ((self.flags & COMPACT_FLAG_HEALTH_KNOWN) != 0)
+        let player_idx = self.player_and_flags & COMPACT_PLAYER_IDX_MASK;
+        let flags = (self.player_and_flags >> COMPACT_PLAYER_IDX_BITS) as u8;
+        let (steamid, name) = &identities[usize::from(player_idx)];
+        let is_alive = ((flags & COMPACT_FLAG_ALIVE_KNOWN) != 0)
+            .then_some((flags & COMPACT_FLAG_ALIVE_VALUE) != 0);
+        let health = ((flags & COMPACT_FLAG_HEALTH_KNOWN) != 0)
             .then_some(i64::from(self.health));
-        let yaw = ((self.flags & COMPACT_FLAG_YAW_KNOWN) != 0).then_some(f64::from(self.yaw));
-        let team = match (self.flags >> COMPACT_SIDE_SHIFT) & 0b11 {
+        let yaw = ((flags & COMPACT_FLAG_YAW_KNOWN) != 0).then_some(f64::from(self.yaw));
+        let team = match (flags >> COMPACT_SIDE_SHIFT) & 0b11 {
             COMPACT_SIDE_CT => Some("CT".to_owned()),
             COMPACT_SIDE_T => Some("TERRORIST".to_owned()),
             _ => None,
@@ -1914,7 +1920,8 @@ impl GrenadeObserver {
                 };
                 let player_idx = if let Some(&idx) = self.position_intern.get(&steam) {
                     idx
-                } else if let Ok(idx) = u16::try_from(self.position_identities.len()) {
+                } else if self.position_identities.len() < COMPACT_MAX_PLAYERS {
+                    let idx = self.position_identities.len() as u16;
                     self.position_identities.push((steam.clone(), name.clone()));
                     self.position_intern.insert(steam, idx);
                     idx

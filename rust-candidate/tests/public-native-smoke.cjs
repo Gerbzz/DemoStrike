@@ -199,7 +199,7 @@ async function main() {
       };
     });
     const capability = nativeFacts.capability;
-    assert.equal(capability, 'native-combat-full-v2', 'Real decoder provenance was not retained');
+    assert.equal(capability, 'native-full-v3', 'Real decoder provenance was not retained');
     assert.equal(nativeFacts.roundStarts[0], 67, 'Pinned Mirage first round differs from the original analyzer');
     assert.equal(nativeFacts.deaths, 64, 'Persisted in-match deaths were not attributed to recorded rounds');
     assert.equal(nativeFacts.hurts, 264, 'Persisted raw damage event identities did not reach the native service');
@@ -382,7 +382,7 @@ async function main() {
     assert.equal(editPlan.captureRequest.eventId, finderTarget.item.id);
     assert.equal(editPlan.captureRequest.throwTick, finderTarget.item.tick);
     assert.equal(editPlan.status, 'planning_only');
-    assert.equal(editPlan.version, 2);
+    assert.equal(editPlan.version, 3);
     assert.equal(editPlan.editorFrameRate, 60);
     assert.equal(editPlan.lineupHoldMs, 2000);
     assert.equal(editPlan.lineupHoldFrames, 120);

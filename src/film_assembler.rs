@@ -1154,21 +1154,17 @@ pub fn check_cli_output_offline_media(output_json: &Value) -> Result<(), String>
 }
 
 /// Verifies `graphics.fonts.used` output from a fresh CLI process has no missing fonts (Trap T-58).
+///
+/// Supports both `filmcraft-cli exec graphics.fonts.used` top-level JSON arrays
+/// (`[{"family": "Inter", "style": "Bold", "missing": false, "uses": 9}]`) and
+/// object wrappers (`{"missingFonts": [...], "fonts": [...]}`).
 pub fn check_missing_fonts(fonts_used_json: &Value) -> Result<(), String> {
-    let mut missing = Vec::new();
-    if let Some(arr) = fonts_used_json
-        .get("missingFonts")
-        .and_then(Value::as_array)
-    {
-        for item in arr {
-            missing.push(match item {
-                Value::String(name) => name.clone(),
-                other => other.to_string(),
-            });
-        }
-    }
-    if let Some(arr) = fonts_used_json.get("fonts").and_then(Value::as_array) {
-        for item in arr {
+    fn collect_from_font_entries(entries: &[Value], missing: &mut Vec<String>) {
+        for item in entries {
+            if let Some(name) = item.as_str() {
+                missing.push(name.to_string());
+                continue;
+            }
             let is_missing = item
                 .get("missing")
                 .and_then(Value::as_bool)
@@ -1179,13 +1175,41 @@ pub fn check_missing_fonts(fonts_used_json: &Value) -> Result<(), String> {
                     .map(|available| !available)
                     .unwrap_or(false);
             if is_missing {
-                let name = item
+                let family = item
                     .get("family")
                     .or_else(|| item.get("name"))
                     .and_then(Value::as_str)
                     .unwrap_or("<unknown-font>");
-                missing.push(name.to_string());
+                let label = match item
+                    .get("style")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    Some(style) => format!("{family} ({style})"),
+                    None => family.to_string(),
+                };
+                missing.push(label);
             }
+        }
+    }
+
+    let mut missing = Vec::new();
+    if let Some(arr) = fonts_used_json.as_array() {
+        collect_from_font_entries(arr, &mut missing);
+    } else {
+        if let Some(arr) = fonts_used_json
+            .get("missingFonts")
+            .and_then(Value::as_array)
+        {
+            for item in arr {
+                missing.push(match item {
+                    Value::String(name) => name.clone(),
+                    other => other.to_string(),
+                });
+            }
+        }
+        if let Some(arr) = fonts_used_json.get("fonts").and_then(Value::as_array) {
+            collect_from_font_entries(arr, &mut missing);
         }
     }
     if !missing.is_empty() {
@@ -1242,7 +1266,10 @@ fn find_track_clips<'a>(inspect_json: &'a Value, track_name: &str) -> Option<&'a
         .or_else(|| track_name.strip_prefix('v'))
         && let Ok(one_based) = rest.parse::<usize>()
         && one_based >= 1
-        && let Some(video_tracks) = root.get("videoTracks").and_then(Value::as_array)
+        && let Some(video_tracks) = root
+            .get("videoTracks")
+            .or_else(|| root.get("video"))
+            .and_then(Value::as_array)
         && let Some(track) = video_tracks.get(one_based - 1)
     {
         return track
@@ -1255,7 +1282,10 @@ fn find_track_clips<'a>(inspect_json: &'a Value, track_name: &str) -> Option<&'a
         .or_else(|| track_name.strip_prefix('a'))
         && let Ok(one_based) = rest.parse::<usize>()
         && one_based >= 1
-        && let Some(audio_tracks) = root.get("audioTracks").and_then(Value::as_array)
+        && let Some(audio_tracks) = root
+            .get("audioTracks")
+            .or_else(|| root.get("audio"))
+            .and_then(Value::as_array)
         && let Some(track) = audio_tracks.get(one_based - 1)
     {
         return track
@@ -1658,28 +1688,52 @@ fn run_filmcraft_cli(cli_exe: &Path, args: &[OsString]) -> Result<Value, String>
 }
 
 fn find_item_id_by_name(project_inspect: &Value, expected_name: &str) -> Result<u64, String> {
+    fn search_entries(entries: &[Value], expected_name: &str) -> Option<u64> {
+        for item in entries {
+            let name = item.get("name").and_then(Value::as_str).unwrap_or("");
+            let path_name = item
+                .get("path")
+                .and_then(Value::as_str)
+                .and_then(|p| Path::new(p).file_name())
+                .and_then(|f| f.to_str())
+                .unwrap_or("");
+            if (name == expected_name
+                || path_name == expected_name
+                || name.eq_ignore_ascii_case(expected_name)
+                || path_name.eq_ignore_ascii_case(expected_name))
+                && let Some(id) = value_as_u64(item, &["item", "id", "itemId"])
+            {
+                return Some(id);
+            }
+            if let Some(children) = item.get("children").and_then(Value::as_array)
+                && let Some(found) = search_entries(children, expected_name)
+            {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    if let Some(children) = project_inspect
+        .get("root")
+        .and_then(|root| root.get("children"))
+        .and_then(Value::as_array)
+    {
+        if let Some(id) = search_entries(children, expected_name) {
+            return Ok(id);
+        }
+        return Err(format!(
+            "project inspect JSON missing item '{expected_name}'"
+        ));
+    }
+
     let items = project_inspect
         .get("items")
         .or_else(|| project_inspect.get("project").and_then(|p| p.get("items")))
         .and_then(Value::as_array)
-        .ok_or("project inspect JSON missing 'items' array")?;
-    for item in items {
-        let name = item.get("name").and_then(Value::as_str).unwrap_or("");
-        let path_name = item
-            .get("path")
-            .and_then(Value::as_str)
-            .and_then(|p| Path::new(p).file_name())
-            .and_then(|f| f.to_str())
-            .unwrap_or("");
-        if name == expected_name
-            || path_name == expected_name
-            || name.eq_ignore_ascii_case(expected_name)
-            || path_name.eq_ignore_ascii_case(expected_name)
-        {
-            if let Some(id) = value_as_u64(item, &["id", "itemId"]) {
-                return Ok(id);
-            }
-        }
+        .ok_or("project inspect JSON missing 'root.children' or 'items' array")?;
+    if let Some(id) = search_entries(items, expected_name) {
+        return Ok(id);
     }
     Err(format!(
         "project inspect JSON missing item '{expected_name}'"
@@ -1695,7 +1749,7 @@ fn find_clip_id_on_track(
         .ok_or_else(|| format!("sequence inspect missing track {track_name}"))?;
     for clip in clips {
         if value_as_i64(clip, &["startFrame", "start"]) == Some(expected_start_frame)
-            && let Some(id) = value_as_u64(clip, &["id", "clipId"])
+            && let Some(id) = value_as_u64(clip, &["clip", "id", "clipId"])
         {
             return Ok(id);
         }
@@ -2627,5 +2681,151 @@ mod tests {
                 .unwrap_err()
                 .contains("duplicate non-adjacent throw")
         );
+    }
+
+    #[test]
+    fn real_filmcraft_cli_v021_inspect_and_top_level_fonts_schemas_roundtrip() {
+        // Real `filmcraft-cli exec graphics.fonts.used` returns a top-level JSON array.
+        let ok_array_fonts = json!([
+            {"family": "Inter", "missing": false, "style": "Bold", "uses": 9},
+            {"family": "Inter", "missing": false, "style": "Medium", "uses": 3},
+            {"family": "Inter", "missing": false, "style": "SemiBold", "uses": 5}
+        ]);
+        assert!(check_missing_fonts(&ok_array_fonts).is_ok());
+
+        let missing_array_fonts = json!([
+            {"family": "Inter", "missing": false, "style": "Bold", "uses": 9},
+            {"family": "Barlow", "missing": true, "style": "Condensed", "uses": 2}
+        ]);
+        let font_err = check_missing_fonts(&missing_array_fonts).unwrap_err();
+        assert!(font_err.contains("Trap T-58"));
+        assert!(font_err.contains("Barlow (Condensed)"));
+
+        // Real `filmcraft-cli inspect project` exposes `root.children` with `"item"` IDs.
+        let real_proj_inspect = json!({
+            "activeSequence": 40,
+            "name": "dcn-e2e-guide-16x9",
+            "root": {
+                "id": 0,
+                "name": "dcn-e2e-guide-16x9",
+                "children": [
+                    {"item": 9, "name": "Throw 1000001", "type": "Sequence"},
+                    {"item": 10, "name": "pov.mp4", "type": "Movie"},
+                    {"item": 40, "name": "Guide 16x9", "type": "Sequence"}
+                ]
+            }
+        });
+        assert_eq!(
+            find_item_id_by_name(&real_proj_inspect, "Throw 1000001").unwrap(),
+            9
+        );
+        assert_eq!(
+            find_item_id_by_name(&real_proj_inspect, "pov.mp4").unwrap(),
+            10
+        );
+
+        // Real `filmcraft-cli inspect sequence` exposes top-level `video` and `audio`
+        // track arrays with `items: [{clip, item, name, startFrame, durationFrames}]`.
+        let real_throw_seq_inspect = json!({
+            "id": 9,
+            "name": "Throw 1000001",
+            "durationFrames": 360,
+            "video": [
+                {
+                    "id": 1,
+                    "name": "Video 1",
+                    "items": [
+                        {"clip": 21, "item": 10, "name": "pov.mp4", "startFrame": 0, "durationFrames": 165},
+                        {"clip": 25, "item": 10, "name": "pov.mp4", "startFrame": 165, "durationFrames": 72},
+                        {"clip": 26, "item": 10, "name": "pov.mp4", "startFrame": 237, "durationFrames": 45}
+                    ]
+                },
+                {
+                    "id": 2,
+                    "name": "Video 2",
+                    "items": [
+                        {"clip": 22, "item": 11, "name": "third.mp4", "startFrame": 90, "durationFrames": 75},
+                        {"clip": 27, "item": 11, "name": "third.mp4", "startFrame": 165, "durationFrames": 72},
+                        {"clip": 28, "item": 11, "name": "third.mp4", "startFrame": 237, "durationFrames": 45}
+                    ]
+                },
+                {
+                    "id": 3,
+                    "name": "Video 3",
+                    "items": [
+                        {"clip": 29, "item": 12, "name": "projectile.mp4", "startFrame": 282, "durationFrames": 78}
+                    ]
+                },
+                {
+                    "id": 4,
+                    "name": "Video 4",
+                    "items": [
+                        {"clip": 31, "item": 13, "name": "radar_pip.mp4", "startFrame": 0, "durationFrames": 360}
+                    ]
+                }
+            ],
+            "audio": [
+                {
+                    "id": 6,
+                    "name": "Audio 1",
+                    "items": [
+                        {"clip": 32, "item": 14, "name": "pov.wav", "startFrame": 0, "durationFrames": 165},
+                        {"clip": 33, "item": 14, "name": "pov.wav", "startFrame": 237, "durationFrames": 45}
+                    ]
+                }
+            ]
+        });
+        assert!(verify_hold_alignment_from_inspect(&real_throw_seq_inspect, 72, 165, 282).is_ok());
+        assert_eq!(
+            find_clip_id_on_track(&real_throw_seq_inspect, "V1", 0).unwrap(),
+            21
+        );
+        assert_eq!(
+            find_clip_id_on_track(&real_throw_seq_inspect, "V4", 0).unwrap(),
+            31
+        );
+        assert_eq!(
+            find_clip_id_on_track(&real_throw_seq_inspect, "A1", 237).unwrap(),
+            33
+        );
+
+        let real_guide_inspect = json!({
+            "id": 40,
+            "name": "Guide 16x9",
+            "durationFrames": 840,
+            "video": [
+                {
+                    "id": 36,
+                    "name": "Video 1",
+                    "items": [
+                        {"clip": 43, "item": 9, "name": "Throw 1000001", "startFrame": 240, "durationFrames": 360}
+                    ]
+                }
+            ],
+            "audio": [
+                {
+                    "id": 38,
+                    "name": "Audio 1",
+                    "items": [
+                        {"clip": 45, "item": 9, "name": "Throw 1000001", "startFrame": 240, "durationFrames": 360}
+                    ]
+                }
+            ]
+        });
+        let bindings = vec![ThrowSequenceBinding {
+            item_id: 9,
+            event_id: 1_000_001,
+            sequence_name: "Throw 1000001".into(),
+        }];
+        let readback = parse_guide_timeline_from_inspect(&real_guide_inspect, &bindings).unwrap();
+        assert_eq!(readback.total_frames, 840);
+        assert_eq!(readback.cards.intro.start_frame, 0);
+        assert_eq!(readback.cards.intro.end_frame, 240);
+        assert_eq!(readback.events.len(), 1);
+        assert_eq!(readback.events[0].event_id, 1_000_001);
+        assert_eq!(readback.events[0].start_frame, 240);
+        assert_eq!(readback.events[0].end_frame, 600);
+        assert_eq!(readback.cards.outro.start_frame, 600);
+        assert_eq!(readback.cards.outro.end_frame, 840);
     }
 }

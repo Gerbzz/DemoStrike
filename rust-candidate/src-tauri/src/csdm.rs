@@ -5408,10 +5408,8 @@ fn build_full_csdm_match(conn: &Connection, row: &RawMatchRow) -> Result<CsdmMat
             p_kills as f64
         };
 
-        let (average_time_to_damage, average_time_to_kill) = ttd_ttk_by_steam
-            .get(&sid)
-            .copied()
-            .unwrap_or((None, None));
+        let (average_time_to_damage, average_time_to_kill) =
+            ttd_ttk_by_steam.get(&sid).copied().unwrap_or((None, None));
         let average_time_to_damage = average_time_to_damage
             .filter(|v| v.is_finite() && *v > 0.0)
             .map(round1);

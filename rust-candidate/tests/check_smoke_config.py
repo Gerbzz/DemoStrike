@@ -42,6 +42,7 @@ assert normal["identifier"] == "com.demostrike.app"
 assert original_normal["identifier"] == "com.demostrike.app"
 assert original_smoke["identifier"] == "com.demostrike.app"
 assert normal["build"]["frontendDist"] == "../ported/dist"
+assert smoke["build"]["frontendDist"] == "../dist"
 assert "media-src 'self' asset: http://asset.localhost" in normal["app"]["security"]["csp"]
 assert "img-src 'self' data: asset: http://asset.localhost" in normal["app"]["security"]["csp"]
 assert normal["app"]["security"]["assetProtocol"]["enable"] is True

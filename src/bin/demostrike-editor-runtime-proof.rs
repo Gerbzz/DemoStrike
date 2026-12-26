@@ -330,7 +330,7 @@ fn run() -> Result<(), String> {
         &fs::read(handoff.join("capture-edit-plan.json")).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
-    if plan.version != 2
+    if !matches!(plan.version, 2 | 3)
         || plan.editor_frame_rate != 60
         || plan.lineup_hold_frames != 120
         || plan.status != "planning_only"

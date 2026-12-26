@@ -1,4 +1,8 @@
 {
+  "build": {
+    "beforeBuildCommand": "",
+    "frontendDist": "../dist"
+  },
   "app": {
     "windows": [
       {

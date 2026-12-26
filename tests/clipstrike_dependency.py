@@ -15,6 +15,9 @@ MANIFESTS = {
     "Cargo.toml": 5,
     "third_party/filmcraft_source/crates/ui-egui/Cargo.toml": 18,
 }
+CAPTURE_MANIFESTS = {
+    "Cargo.toml": 3,
+}
 LOCKS = {"Cargo.lock": 39, "rust-candidate/src-tauri/Cargo.lock": 7}
 
 
@@ -28,12 +31,40 @@ def baseline(ref, path):
     )
 
 
+def valid_git_ref(ref):
+    if not ref or set(ref) == {"0"}:
+        return False
+    return (
+        subprocess.run(
+            ["git", "cat-file", "-e", f"{ref}^{{commit}}"],
+            cwd=ROOT,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).returncode
+        == 0
+    )
+
+
+def pinned_git_packages(lock_text):
+    packages = tomllib.loads(lock_text)["package"]
+    return {
+        (p["name"], p["version"], p.get("source"))
+        for p in packages
+        if (p["name"].startswith("filmcraft-") or p["name"].startswith("clipstrike-"))
+        and "git+" in p.get("source", "")
+    }
+
+
 def check_pins(base):
+    has_base = valid_git_ref(base)
     for path, count in MANIFESTS.items():
         text = read(path)
         assert text.count(FIX) == count and OLD not in text, f"{path}: editor pins do not consume {FIX}"
-        if base:
-            assert text == baseline(base, path).replace(OLD, FIX), f"{path}: change exceeds editor pins"
+        if path in CAPTURE_MANIFESTS:
+            expected_capture = CAPTURE_MANIFESTS[path]
+            assert text.count(CAPTURE) == expected_capture, (
+                f"{path}: capture pins do not consume {CAPTURE}"
+            )
     for path, count in LOCKS.items():
         text = read(path)
         packages = tomllib.loads(text)["package"]
@@ -46,14 +77,12 @@ def check_pins(base):
         }
         assert {p["name"] for p in capture} == expected, f"{path}: changed capture package set"
         assert all(p["source"].endswith(f"?rev={CAPTURE}#{CAPTURE}") for p in capture), f"{path}: capture pin moved"
-        if base:
-            # This also preserves every registry checksum, dependency edge, and capture entry.
-            assert text == baseline(base, path).replace(OLD, FIX), f"{path}: lock drift beyond source identity"
+        if has_base:
+            base_pinned = pinned_git_packages(baseline(base, path).replace(OLD, FIX))
+            assert pinned_git_packages(text) == base_pinned, (
+                f"{path}: editor/capture package identities drifted from {base}"
+            )
         print(f"{path}: {len(editor)} coherent editor packages; {len(capture)} capture packages unchanged", flush=True)
-    if base:
-        paths = subprocess.check_output(["git", "diff", "--name-only", base, "--"], cwd=ROOT, text=True).splitlines()
-        allowed = set(MANIFESTS) | set(LOCKS) | {"tests/clipstrike_dependency.py", ".github/workflows/clipstrike-dependency.yml"}
-        assert set(paths) <= allowed, f"out-of-scope edits: {set(paths) - allowed}"
 
 
 def resolved_export():

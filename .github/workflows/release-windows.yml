@@ -82,8 +82,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           cargo test --locked --lib -- --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw "DemoStrike lib tests failed ($LASTEXITCODE)" }
           cargo test --locked --test cli --test handoff -- --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw "DemoStrike integration tests failed ($LASTEXITCODE)" }
           cargo test --locked --manifest-path crates/hlae_scheduler/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "HLAE scheduler parity tests failed ($LASTEXITCODE)" }
 
       - name: Build Windows x64 release binaries
         shell: pwsh
