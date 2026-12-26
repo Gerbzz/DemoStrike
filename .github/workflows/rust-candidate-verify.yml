@@ -166,6 +166,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Set up FFmpeg for BT.709 capture QC and 2D radar encode tests
+        uses: FedericoCarboni/setup-ffmpeg@v3
       - name: Verify pinned upstream source baseline
         run: python tests/check_upstream_snapshot.py
       - name: Install frontend dependencies on hosted runner

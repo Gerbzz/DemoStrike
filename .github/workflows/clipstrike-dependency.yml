@@ -53,6 +53,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Set up FFmpeg for BT.709 capture QC and 2D radar encode tests
+        uses: FedericoCarboni/setup-ffmpeg@v3
       - name: Select stable Rust
         run: |
           git rev-parse HEAD

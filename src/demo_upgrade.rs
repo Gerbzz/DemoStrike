@@ -108,31 +108,71 @@ fn is_valid_sha256_hex(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+fn split_cross_platform_dir_and_name(path: &Path) -> (Option<&str>, Option<&str>, char) {
+    if let Some(raw) = path.to_str() {
+        let trimmed = raw.trim_end_matches(['/', '\\']);
+        if let Some(idx) = trimmed.rfind(['/', '\\']) {
+            let sep = trimmed[idx..]
+                .chars()
+                .next()
+                .unwrap_or(std::path::MAIN_SEPARATOR);
+            let dir = &trimmed[..idx];
+            let name = &trimmed[idx + sep.len_utf8()..];
+            return (
+                (!dir.is_empty()).then_some(dir),
+                (!name.is_empty()).then_some(name),
+                sep,
+            );
+        }
+        return (
+            None,
+            (!trimmed.is_empty()).then_some(trimmed),
+            std::path::MAIN_SEPARATOR,
+        );
+    }
+    (None, None, std::path::MAIN_SEPARATOR)
+}
+
+fn join_preserving_separator(dir: &Path, file_name: &str, fallback_sep: char) -> PathBuf {
+    if let Some(raw_dir) = dir.to_str()
+        && (raw_dir.contains('\\') || (fallback_sep == '\\' && !raw_dir.contains('/')))
+        && !cfg!(windows)
+    {
+        let clean = raw_dir.trim_end_matches(['/', '\\']);
+        return PathBuf::from(format!("{clean}\\{file_name}"));
+    }
+    dir.join(file_name)
+}
+
 /// Computes the derived `<stem>_upgraded.dem` output path without touching the input demo.
 pub fn derived_demo_path(input_demo: &Path, output_dir: Option<&Path>) -> Result<PathBuf, String> {
-    let ext = input_demo
-        .extension()
-        .and_then(|e| e.to_str())
+    let (parsed_dir, parsed_name, sep) = split_cross_platform_dir_and_name(input_demo);
+    let file_name = parsed_name
+        .or_else(|| input_demo.file_name().and_then(|s| s.to_str()))
+        .ok_or_else(|| format!("demo file has no filename: {}", input_demo.display()))?;
+    let (raw_stem, ext) = file_name
+        .rsplit_once('.')
         .ok_or_else(|| format!("demo file has no extension: {}", input_demo.display()))?;
     if !ext.eq_ignore_ascii_case("dem") {
         return Err(format!("expected a .dem file: {}", input_demo.display()));
     }
-    let stem = input_demo
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .map(str::trim)
+    let stem = Some(raw_stem.trim())
         .filter(|s| !s.is_empty())
         .ok_or_else(|| format!("demo file has an empty stem: {}", input_demo.display()))?;
 
     let target_dir = match output_dir {
         Some(dir) => dir.to_path_buf(),
-        None => input_demo
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."))
-            .to_path_buf(),
+        None => parsed_dir
+            .map(PathBuf::from)
+            .or_else(|| {
+                input_demo
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map(Path::to_path_buf)
+            })
+            .unwrap_or_else(|| PathBuf::from(".")),
     };
-    let derived = target_dir.join(format!("{stem}_upgraded.dem"));
+    let derived = join_preserving_separator(&target_dir, &format!("{stem}_upgraded.dem"), sep);
     if derived == input_demo {
         return Err("derived demo path must differ from the original input demo".into());
     }
@@ -141,16 +181,34 @@ pub fn derived_demo_path(input_demo: &Path, output_dir: Option<&Path>) -> Result
 
 /// Computes the manifest sidecar path `<stem>_upgraded.upgrade-manifest.json`.
 pub fn upgrade_manifest_path(derived_demo: &Path) -> Result<PathBuf, String> {
-    let stem = derived_demo
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
+    let (parsed_dir, parsed_name, sep) = split_cross_platform_dir_and_name(derived_demo);
+    let file_name = parsed_name
+        .or_else(|| derived_demo.file_name().and_then(|s| s.to_str()))
         .ok_or_else(|| format!("invalid derived demo filename: {}", derived_demo.display()))?;
-    let parent = derived_demo
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    Ok(parent.join(format!("{stem}.upgrade-manifest.json")))
+    let stem = file_name
+        .rsplit_once('.')
+        .map(|(s, _)| s)
+        .unwrap_or(file_name);
+    if stem.is_empty() {
+        return Err(format!(
+            "invalid derived demo filename: {}",
+            derived_demo.display()
+        ));
+    }
+    let parent = parsed_dir
+        .map(PathBuf::from)
+        .or_else(|| {
+            derived_demo
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .map(Path::to_path_buf)
+        })
+        .unwrap_or_else(|| PathBuf::from("."));
+    Ok(join_preserving_separator(
+        &parent,
+        &format!("{stem}.upgrade-manifest.json"),
+        sep,
+    ))
 }
 
 /// Builds exact external arguments for `cs2-demo-upgrade --json --force -o <derived> <input>`.

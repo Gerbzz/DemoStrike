@@ -38,6 +38,9 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
+      - name: Set up FFmpeg for BT.709 capture QC and 2D radar encode tests
+        uses: FedericoCarboni/setup-ffmpeg@v3
+
       - name: Setup Node.js & pnpm
         uses: actions/setup-node@v4
         with:

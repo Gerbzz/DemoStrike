@@ -297,10 +297,13 @@ pub fn insert_match_with_source_hash(
         }
     }
 
-    let file_name = std::path::Path::new(file_path)
-        .file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| file_path.to_string());
+    let file_name = file_path
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(file_path)
+        .to_string();
 
     let match_id = next_match_id(&tx)?;
     tx.execute(
