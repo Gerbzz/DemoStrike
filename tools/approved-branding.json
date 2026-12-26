@@ -1,6 +1,6 @@
 {
-  "source": "assets/branding/DemoStrike-logo.svg",
-  "approved_sha256": "52b1cab9420a0d62988046ba4e02a1935c714d43247a968f10651789501ce5e4",
+  "source": "assets/branding/DemoStrike.png",
+  "approved_sha256": "9f0506788d86dec1f4cafa6359db7caa7153060f7022d137bb1ab17dcb3a1a02",
   "sizes": [
     16,
     20,
@@ -24,13 +24,13 @@
     256
   ],
   "outputs": {
-    "assets/branding/platform/DemoStrike.png": 1024,
+    "assets/branding/platform/DemoStrike.png": 512,
     "assets/branding/platform/DemoStrike.ico": "ico",
     "rust-candidate/src-tauri/icons/demostrike-approved.ico": "ico"
   },
   "references": {
     "README.md": [
-      "assets/branding/DemoStrike-logo.svg"
+      "assets/branding/DemoStrike.png"
     ],
     "src/main.rs": [
       "assets/branding/platform/DemoStrike.png"
@@ -39,13 +39,13 @@
       "assets/branding/platform/DemoStrike.ico"
     ],
     "rust-candidate/ported/brand-about.tsx": [
-      "assets/branding/DemoStrike-logo.svg"
+      "assets/branding/DemoStrike.png"
     ],
     "rust-candidate/ported/brand-title-bar.tsx": [
-      "assets/branding/DemoStrike-logo.svg"
+      "assets/branding/DemoStrike.png"
     ],
     "rust-candidate/ported/index.html": [
-      "assets/branding/DemoStrike-logo.svg"
+      "assets/branding/DemoStrike.png"
     ],
     "rust-candidate/src-tauri/tauri.conf.json": [
       "icons/demostrike-approved.ico"

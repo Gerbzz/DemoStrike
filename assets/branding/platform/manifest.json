@@ -1,19 +1,19 @@
 {
-  "source": "assets/branding/DemoStrike-logo.svg",
-  "approved_sha256": "52b1cab9420a0d62988046ba4e02a1935c714d43247a968f10651789501ce5e4",
-  "transform": "Full original SVG page; unchanged proportions, centering and padding",
+  "source": "assets/branding/DemoStrike.png",
+  "approved_sha256": "9f0506788d86dec1f4cafa6359db7caa7153060f7022d137bb1ab17dcb3a1a02",
+  "transform": "Approved v2 instant-recognition PWDS Strike 512x512 RGBA PNG and 7-size Windows ICO",
   "native_acceptance": "unknown",
   "files": {
     "assets/branding/platform/DemoStrike.png": {
-      "sha256": "b3ae1a0c51c1c9beb1c67243fbc6c7ab95f9091274c6b9cb053ba3dbd3e72617",
-      "kind": 1024
+      "sha256": "9f0506788d86dec1f4cafa6359db7caa7153060f7022d137bb1ab17dcb3a1a02",
+      "kind": 512
     },
     "assets/branding/platform/DemoStrike.ico": {
-      "sha256": "d24fab779103ea0dd547305942bbe8f80b0044e19a04b23c847de0c150ae2f84",
+      "sha256": "390c00780b7b45c8c55af61ffcd6aaa2992418cdfe15f64954f33ef6babc169e",
       "kind": "ico"
     },
     "rust-candidate/src-tauri/icons/demostrike-approved.ico": {
-      "sha256": "d24fab779103ea0dd547305942bbe8f80b0044e19a04b23c847de0c150ae2f84",
+      "sha256": "390c00780b7b45c8c55af61ffcd6aaa2992418cdfe15f64954f33ef6babc169e",
       "kind": "ico"
     }
   }

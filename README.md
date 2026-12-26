@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/branding/DemoStrike-logo.svg" alt="DemoStrike approved DEM tactical file logo" width="160" height="160">
+  <img src="assets/branding/DemoStrike.png" alt="DemoStrike approved PWDS Strike v2 logo" width="160" height="160">
 </p>
 
 <h1 align="center">DemoStrike</h1>
