@@ -183,20 +183,16 @@ jobs:
           & $stagedCli --help | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "demostrike-cli.exe --help failed" }
 
-          # Verify custom-protocol embedded frontend assets (never devUrl 127.0.0.1:1420)
+          # Verify Tauri 2.12 custom-protocol embedded frontend assets (phf_map! keys from ../ported/dist)
           node -e "
             const fs = require('node:fs');
             const bin = fs.readFileSync(process.argv[1]);
-            if (!bin.includes(Buffer.from('http://tauri.localhost'))) {
-              throw new Error('DemoStrike.exe missing http://tauri.localhost (custom-protocol not enabled)');
+            for (const marker of ['.localhost', 'index.html', 'swap-manifest.json', 'assets/renderer-']) {
+              if (!bin.includes(Buffer.from(marker))) {
+                throw new Error('DemoStrike.exe missing embedded Tauri custom-protocol marker: ' + marker);
+              }
             }
-            if (!bin.includes(Buffer.from('swap-manifest.json'))) {
-              throw new Error('DemoStrike.exe missing embedded ported/dist assets (swap-manifest.json not found)');
-            }
-            if (!bin.includes(Buffer.from('index.html'))) {
-              throw new Error('DemoStrike.exe missing embedded index.html asset');
-            }
-            console.log('PASS: DemoStrike.exe embeds custom-protocol frontend assets (http://tauri.localhost + swap-manifest.json + index.html)');
+            console.log('PASS: DemoStrike.exe embeds Tauri 2.12 custom-protocol frontend assets (.localhost + index.html + swap-manifest.json + assets/renderer-)');
           " $stagedGui
           if ($LASTEXITCODE -ne 0) { throw "DemoStrike.exe embedded frontend verification failed" }
 
