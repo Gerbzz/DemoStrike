@@ -1,8 +1,10 @@
+use demostrike::analysis::packed_positions::{encode_grenade_positions, encode_player_positions};
+use demostrike::parser::raw::RawPosition;
 use demostrike_rust_candidate::library::{
-    ScoreRelation, get_match_detail, get_viewer_frames, get_viewer_round, list_matches,
-    score_relation,
+    ObservedBombSelection, ScoreRelation, get_match_detail, get_viewer_frames, get_viewer_round,
+    list_matches, score_relation,
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 use tempfile::tempdir;
 
 fn fixture() -> (tempfile::TempDir, String) {
@@ -414,4 +416,199 @@ fn empty_valid_library_is_valid_and_missing_match_is_an_error() {
     db.execute("DELETE FROM matches", []).unwrap();
     assert!(list_matches(&path).unwrap().matches.is_empty());
     assert!(get_match_detail(&path, 1).is_err());
+}
+
+#[test]
+fn viewer_reads_packed_v2_positions_projectile_links_and_bomb_selection() {
+    let (_dir, path) = fixture();
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "PRAGMA user_version = 13;
+         ALTER TABLE matches ADD COLUMN viewer_position_version INTEGER;
+         ALTER TABLE matches ADD COLUMN viewer_bomb_version INTEGER;
+         ALTER TABLE matches ADD COLUMN tick_rate REAL;
+         ALTER TABLE utility_events ADD COLUMN thrower_steamid TEXT;
+         ALTER TABLE utility_events ADD COLUMN detonate_tick INTEGER;
+         ALTER TABLE utility_events ADD COLUMN detonate_x REAL;
+         ALTER TABLE utility_events ADD COLUMN detonate_y REAL;
+         ALTER TABLE utility_events ADD COLUMN detonate_z REAL;
+         ALTER TABLE utility_events ADD COLUMN projectile_entity_id INTEGER;
+         CREATE TABLE packed_player_positions (
+             match_id INTEGER NOT NULL,
+             round_number INTEGER NOT NULL,
+             steamid TEXT NOT NULL,
+             name TEXT NOT NULL,
+             format_version INTEGER NOT NULL DEFAULT 1,
+             sample_count INTEGER NOT NULL,
+             ticks_blob BLOB NOT NULL,
+             x_blob BLOB NOT NULL,
+             y_blob BLOB NOT NULL,
+             z_blob BLOB NOT NULL,
+             yaw_blob BLOB NOT NULL,
+             flags_blob BLOB NOT NULL,
+             state_ticks_blob BLOB NOT NULL,
+             state_blob BLOB NOT NULL,
+             PRIMARY KEY (match_id, round_number, steamid)
+         );
+         CREATE TABLE packed_grenade_positions (
+             match_id INTEGER NOT NULL,
+             round_number INTEGER NOT NULL,
+             trajectory_index INTEGER NOT NULL,
+             entity_id INTEGER NOT NULL,
+             grenade_type TEXT,
+             thrower_steamid TEXT,
+             format_version INTEGER NOT NULL DEFAULT 1,
+             sample_count INTEGER NOT NULL,
+             ticks_blob BLOB NOT NULL,
+             xyz_blob BLOB NOT NULL,
+             PRIMARY KEY (match_id, round_number, trajectory_index)
+         );
+         CREATE TABLE viewer_bomb_events (
+             match_id INTEGER, source_index INTEGER, round_number INTEGER, kind TEXT,
+             tick INTEGER, actor_steamid TEXT, actor_name TEXT, site_id INTEGER,
+             x REAL, y REAL, z REAL
+         );
+         UPDATE matches SET parser_capability = 'native-full-v3',
+             viewer_position_version = 2, viewer_bomb_version = 1, tick_rate = 64 WHERE id = 1;
+         UPDATE utility_events SET thrower_steamid = '7656', detonate_tick = 155,
+             detonate_x = 4, detonate_y = 5, detonate_z = 6, projectile_entity_id = 44 WHERE id = 1;
+         INSERT INTO viewer_bomb_events VALUES
+             (1, 0, 1, 'bomb_planted', 160, '7656', 'Tester', 1, 10.5, 20.5, 30.0),
+             (1, 1, 1, 'bomb_defused', 190, '7656', 'Tester', 1, 10.5, 20.5, 30.0);",
+    )
+    .unwrap();
+
+    let player_track = encode_player_positions(
+        1,
+        "7656",
+        "Tester",
+        &[
+            RawPosition {
+                tick: Some(100),
+                steamid: Some("7656".into()),
+                name: Some("Tester".into()),
+                team: Some("CT".into()),
+                x: Some(10.0),
+                y: Some(20.0),
+                z: Some(30.0),
+                is_alive: Some(true),
+                health: Some(87),
+                yaw: Some(45.0),
+            },
+            RawPosition {
+                tick: Some(101),
+                steamid: Some("7656".into()),
+                name: Some("Tester".into()),
+                team: Some("CT".into()),
+                x: Some(11.0),
+                y: Some(21.0),
+                z: Some(31.0),
+                is_alive: None,
+                health: Some(87),
+                yaw: Some(46.0),
+            },
+            RawPosition {
+                tick: Some(102),
+                steamid: Some("7656".into()),
+                name: Some("Tester".into()),
+                team: Some("CT".into()),
+                x: Some(12.0),
+                y: Some(22.0),
+                z: Some(32.0),
+                is_alive: Some(false),
+                health: Some(0),
+                yaw: Some(47.0),
+            },
+        ],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO packed_player_positions VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+        params![
+            1_i64,
+            player_track.round_number,
+            player_track.steamid,
+            player_track.name,
+            player_track.format_version,
+            player_track.sample_count,
+            player_track.ticks_blob,
+            player_track.x_blob,
+            player_track.y_blob,
+            player_track.z_blob,
+            player_track.yaw_blob,
+            player_track.flags_blob,
+            player_track.state_ticks_blob,
+            player_track.state_blob,
+        ],
+    )
+    .unwrap();
+
+    let grenade_track = encode_grenade_positions(
+        1,
+        7,
+        44,
+        Some("CSmokeGrenadeProjectile"),
+        Some("7656"),
+        &[
+            [140.0, 40.0, 50.0, 60.0],
+            [150.0, 45.0, 55.0, 65.0],
+            [205.0, 50.0, 60.0, 70.0],
+        ],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO packed_grenade_positions VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        params![
+            1_i64,
+            grenade_track.round_number,
+            grenade_track.trajectory_index,
+            grenade_track.entity_id,
+            grenade_track.grenade_type,
+            grenade_track.thrower_steamid,
+            grenade_track.format_version,
+            grenade_track.sample_count,
+            grenade_track.ticks_blob,
+            grenade_track.xyz_blob,
+        ],
+    )
+    .unwrap();
+    drop(db);
+
+    let meta = get_viewer_round(&path, 1, 1).unwrap();
+    assert!(meta.positions_available);
+    assert_eq!(
+        (meta.player_sample_count, meta.grenade_sample_count),
+        (3, 3)
+    );
+    assert!(meta.bomb_events_available);
+    assert_eq!(meta.bomb_events.len(), 2);
+    assert_eq!(
+        meta.observed_bomb_selection,
+        Some(ObservedBombSelection {
+            plant_index: Some(0),
+            explosion_index: None,
+            defusal_index: Some(1),
+        })
+    );
+    assert_eq!(meta.utility_events.len(), 1);
+    assert_eq!(meta.utility_events[0].observed_trajectory_index, Some(7));
+
+    let chunk = get_viewer_frames(&path, 1, 1, 101, 150).unwrap();
+    assert_eq!(
+        chunk.players.iter().map(|row| row.tick).collect::<Vec<_>>(),
+        vec![101, 102]
+    );
+    assert_eq!(chunk.players[0].is_alive, None);
+    assert_eq!(chunk.players[1].is_alive, Some(false));
+    assert_eq!(chunk.players[1].health, Some(0));
+    assert_eq!(
+        chunk
+            .grenades
+            .iter()
+            .map(|row| row.tick)
+            .collect::<Vec<_>>(),
+        vec![140, 150]
+    );
+    assert_eq!(chunk.grenades[0].trajectory_index, 7);
+    assert_eq!(chunk.grenades[0].entity_id, 44);
 }
