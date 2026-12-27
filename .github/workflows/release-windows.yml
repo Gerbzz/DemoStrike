@@ -24,7 +24,47 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  build-frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust-candidate/upstream/cs-demo-manager
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install pinned upstream pnpm
+        run: npm install --global pnpm@12.6.0 --ignore-scripts --no-audit --no-fund
+
+      - name: Install original renderer dependencies without native postinstall
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Compile ported CSDM frontend bundle
+        run: ./node_modules/.bin/vp build --config ../../ported/vite.config.mjs
+
+      - name: Enforce Trap T-43 ported bundle gate
+        working-directory: rust-candidate
+        run: node tests/check-ported-bundle.cjs
+
+      - name: Test settings merge contract
+        working-directory: rust-candidate
+        run: node tests/settings-merge.test.mjs
+
+      - name: Upload ported CSDM renderer bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: csdm-ported-renderer
+          path: rust-candidate/ported/dist
+          if-no-files-found: error
+          retention-days: 1
+
   build-windows:
+    needs: build-frontend
     runs-on: windows-latest
     permissions:
       contents: read
@@ -78,22 +118,18 @@ jobs:
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
-      - name: Build ported CSDM frontend bundle & enforce Trap T-43 swap gate
+      - name: Download ported CSDM frontend bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: csdm-ported-renderer
+          path: rust-candidate/ported/dist
+
+      - name: Verify ported CSDM frontend bundle is present
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Push-Location rust-candidate/upstream/cs-demo-manager
-          pnpm install --frozen-lockfile --ignore-scripts
-          if ($LASTEXITCODE -ne 0) { throw "pnpm install failed ($LASTEXITCODE)" }
-          .\node_modules\.bin\vp.cmd build --config ..\..\ported\vite.config.mjs
-          if ($LASTEXITCODE -ne 0) { throw "Ported CSDM Vite build failed ($LASTEXITCODE)" }
-          node ..\..\tests\check-ported-bundle.cjs
-          if ($LASTEXITCODE -ne 0) { throw "Trap T-43 ported bundle gate failed ($LASTEXITCODE)" }
-          Pop-Location
-          node rust-candidate/tests/settings-merge.test.mjs
-          if ($LASTEXITCODE -ne 0) { throw "settings-merge test failed ($LASTEXITCODE)" }
           if (-not (Test-Path "rust-candidate/ported/dist/index.html")) {
-            throw "Missing rust-candidate/ported/dist/index.html after frontend build"
+            throw "Missing rust-candidate/ported/dist/index.html after artifact download"
           }
 
       - name: Run DemoStrike Rust tests & scheduler parity
