@@ -187,13 +187,16 @@ jobs:
           node -e "
             const fs = require('node:fs');
             const bin = fs.readFileSync(process.argv[1]);
-            if (!bin.includes(Buffer.from('http://tauri.localhost/'))) {
-              throw new Error('DemoStrike.exe missing http://tauri.localhost/ (custom-protocol not enabled)');
+            if (!bin.includes(Buffer.from('http://tauri.localhost'))) {
+              throw new Error('DemoStrike.exe missing http://tauri.localhost (custom-protocol not enabled)');
             }
             if (!bin.includes(Buffer.from('swap-manifest.json'))) {
               throw new Error('DemoStrike.exe missing embedded ported/dist assets (swap-manifest.json not found)');
             }
-            console.log('PASS: DemoStrike.exe embeds custom-protocol frontend assets (http://tauri.localhost/)');
+            if (!bin.includes(Buffer.from('index.html'))) {
+              throw new Error('DemoStrike.exe missing embedded index.html asset');
+            }
+            console.log('PASS: DemoStrike.exe embeds custom-protocol frontend assets (http://tauri.localhost + swap-manifest.json + index.html)');
           " $stagedGui
           if ($LASTEXITCODE -ne 0) { throw "DemoStrike.exe embedded frontend verification failed" }
 
