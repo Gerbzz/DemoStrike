@@ -1,7 +1,7 @@
 // PWDS 2026 Dark-Studio TitleBar for DemoStrike. Keeps native window controls,
 // history navigation, and database state while stripping all legacy CSDM titles.
 import React from 'react';
-import { Link } from 'react-router';
+import { useNavigate } from 'react-router';
 import { DatabaseStatus } from 'csdm/ui/bootstrap/database-status';
 import { useDatabaseStatus } from 'csdm/ui/bootstrap/use-database-status';
 import { HistoryNavigation } from 'csdm/ui/title-bar/history/history-navigation';
@@ -9,6 +9,7 @@ import { WindowControls } from 'csdm/ui/title-bar/window-controls/window-control
 import mark from '../../assets/branding/DemoStrike.png?url';
 
 export function TitleBar() {
+  const navigate = useNavigate();
   const databaseStatus = useDatabaseStatus();
   const onDoubleClick = async () => {
     if (!window.csdm.isMac) return;
@@ -24,7 +25,11 @@ export function TitleBar() {
       style={{ boxShadow: 'inset 0 2px 0 0 #f97316' }}
     >
       <div className="flex items-center gap-x-10 pl-12 no-drag">
-        <Link to="/matches" className="flex items-center gap-x-8 no-underline hover:opacity-90">
+        <button
+          type="button"
+          onClick={() => void navigate('/matches')}
+          className="flex cursor-pointer items-center gap-x-8 border-0 bg-transparent p-0 text-left hover:opacity-90"
+        >
           <img
             data-testid="demostrike-mark"
             src={mark}
@@ -34,7 +39,7 @@ export function TitleBar() {
             className="rounded-4"
           />
           <span className="text-body-strong tracking-tight text-gray-900">DemoStrike</span>
-        </Link>
+        </button>
         <span className="ds-pill ds-pill-accent">PWDS STUDIO</span>
         {databaseStatus === DatabaseStatus.Connected && (
           <div className="ml-4 flex items-center">

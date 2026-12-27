@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { useNavigate } from 'react-router';
 import { Status } from 'csdm/common/types/status';
 import { Button } from 'csdm/ui/components/buttons/button';
 import { CenteredContent } from 'csdm/ui/components/content';
@@ -27,6 +27,7 @@ function canOpenRecoveredJob(job: ImportJob) {
 export function MatchesTable({ onOpenLibrary, autoOpenRecovered }: {
   onOpenLibrary: (path: string) => void; autoOpenRecovered: boolean;
 }) {
+  const navigate = useNavigate();
   const [path, setPath] = useState('');
   const [pickerError, setPickerError] = useState('');
   const [queued, setQueued] = useState<ImportJob | null>(null);
@@ -199,7 +200,13 @@ export function MatchesTable({ onOpenLibrary, autoOpenRecovered }: {
                       if (mounted.current && choiceGeneration.current === requestedAt) setPickerError(String(error));
                     });
                   }}>Browse.</Button>
-                  <Link to="/demos" className="ds-btn-ghost ml-auto no-underline">Browse demo folders →</Link>
+                  <button
+                    type="button"
+                    onClick={() => void navigate('/demos')}
+                    className="ds-btn-ghost ml-auto"
+                  >
+                    Browse demo folders →
+                  </button>
                 </div>
               </div>
             </div>
