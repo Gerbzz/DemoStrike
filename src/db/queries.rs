@@ -926,7 +926,13 @@ fn summary_from_row(row: &Row) -> rusqlite::Result<UtilityEventSummary> {
         parser_capability,
         map_name: row.get(2)?,
         round_number: row.get(3)?,
-        utility_type: UtilityType::from_str(&utility).unwrap_or(UtilityType::Smoke),
+        utility_type: UtilityType::from_str(&utility).ok_or_else(|| {
+            rusqlite::Error::FromSqlConversionFailure(
+                4,
+                rusqlite::types::Type::Text,
+                format!("unknown utility type '{utility}'").into(),
+            )
+        })?,
         thrower_steamid: row.get(5)?,
         thrower_name: row.get(6)?,
         thrower_team: row.get(7)?,
@@ -981,7 +987,10 @@ pub fn query_events(conn: &Connection, f: &EventFilter) -> AppResult<Vec<Utility
     }
     if let Some(maps) = &f.maps {
         if !maps.is_empty() {
-            wheres.push(format!("m.map_name IN ({})", placeholders(maps.len())));
+            wheres.push(format!(
+                "m.map_name COLLATE NOCASE IN ({})",
+                placeholders(maps.len())
+            ));
             for m in maps {
                 args.push(Box::new(m.clone()));
             }
@@ -1006,9 +1015,21 @@ pub fn query_events(conn: &Connection, f: &EventFilter) -> AppResult<Vec<Utility
             }
         }
     }
+    if let Some(names) = f.player_names.as_ref().filter(|names| !names.is_empty()) {
+        wheres.push(format!(
+            "e.thrower_name COLLATE NOCASE IN ({})",
+            placeholders(names.len())
+        ));
+        for name in names {
+            args.push(Box::new(name.trim().to_owned()));
+        }
+    }
     if let Some(teams) = &f.teams {
         if !teams.is_empty() {
-            wheres.push(format!("e.thrower_team IN ({})", placeholders(teams.len())));
+            wheres.push(format!(
+                "e.thrower_team COLLATE NOCASE IN ({})",
+                placeholders(teams.len())
+            ));
             for t in teams {
                 args.push(Box::new(t.clone()));
             }
@@ -1058,7 +1079,7 @@ pub fn query_events(conn: &Connection, f: &EventFilter) -> AppResult<Vec<Utility
         sql.push_str(" WHERE ");
         sql.push_str(&wheres.join(" AND "));
     }
-    sql.push_str(" ORDER BY e.match_id DESC, e.round_number, e.throw_tick");
+    sql.push_str(" ORDER BY e.match_id DESC, e.round_number, e.throw_tick, e.id");
     sql.push_str(&format!(
         " LIMIT {}",
         f.limit.unwrap_or(5000).clamp(1, 50_000)

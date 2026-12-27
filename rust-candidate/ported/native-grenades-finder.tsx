@@ -17,14 +17,21 @@ import type {
   UtilityEventSummaryRecord,
   UtilityTagRecord,
 } from './csdm-types';
+import {
+  exportMatchDcnCatalog,
+  openInFilmStrike,
+  PreflightStatusPill,
+  useCapturePreflight,
+} from './dcn-studio';
+import type { DcnCatalogExportReceipt, OpenFilmStrikeResult, SavedEditHandoff } from './dcn-studio';
 
 const labels: Record<string, string> = {
   smoke: 'Smoke', flash: 'Flashbang', he: 'HE grenade',
   molotov: 'Molotov', incendiary: 'Incendiary', decoy: 'Decoy',
 };
 const colors: Record<string, string> = {
-  smoke: '#b8c1cc', flash: '#f4d879', he: '#e8895d',
-  molotov: '#ed704d', incendiary: '#f2a557', decoy: '#8da8cf',
+  smoke: '#cbd5e1', flash: '#fde047', he: '#fb923c',
+  molotov: '#f97316', incendiary: '#f59e0b', decoy: '#60a5fa',
 };
 const pathFor = (event: FinderThrow) => event.trajectory.length >= 2
   ? event.trajectory.filter((point) => point.every(Number.isFinite)) : [];
@@ -44,6 +51,7 @@ export function GrenadesFinderLoader() {
   const [type, setType] = useState('all');
   const [round, setRound] = useState('all');
   const [side, setSide] = useState('all');
+  const [playerFilter, setPlayerFilter] = useState('all');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [tagFilter, setTagFilter] = useState('all');
   const [collectionFilter, setCollectionFilter] = useState('all');
@@ -55,13 +63,19 @@ export function GrenadesFinderLoader() {
   });
   const [radarError, setRadarError] = useState('');
 
-  // Offline ClipStrike / FilmCraft edit handoff state
+  // Offline ClipStrike / FilmStrike edit handoff state
   const [handoffBusy, setHandoffBusy] = useState(false);
   const [lineupHoldMs, setLineupHoldMs] = useState(1200);
   const [handoffError, setHandoffError] = useState('');
-  const [handoff, setHandoff] = useState<{ eventId: number; directory: string;
-    planPath: string; projectPath: string; requestPath: string; filmcraftProjectPath: string | null;
-    throwTimelineMs: number; lineupHoldMs: number } | null>(null);
+  const [handoff, setHandoff] = useState<SavedEditHandoff | null>(null);
+  const [filmStrikeBusy, setFilmStrikeBusy] = useState(false);
+  const [filmStrikeError, setFilmStrikeError] = useState('');
+  const [filmStrikeLaunch, setFilmStrikeLaunch] = useState<OpenFilmStrikeResult | null>(null);
+
+  // DCN catalog export state
+  const [exportingDcn, setExportingDcn] = useState(false);
+  const [dcnReceipt, setDcnReceipt] = useState<DcnCatalogExportReceipt | null>(null);
+  const [dcnError, setDcnError] = useState('');
 
   // CsThrowBack metadata, tags, collections & Queue for Capture state
   const [eventMeta, setEventMeta] = useState<Record<number, UtilityEventSummaryRecord>>({});
@@ -77,6 +91,7 @@ export function GrenadesFinderLoader() {
   const [captureError, setCaptureError] = useState('');
   const [captureReceipt, setCaptureReceipt] = useState<QueuedCaptureJobReceipt | null>(null);
 
+  const { preflight, refreshPreflight } = useCapturePreflight(libraryPath ?? '');
   const mapInfo = CALIBRATED_CS2_MAPS[detail.summary.mapName];
 
   const reloadMetadata = useCallback(async () => {
@@ -134,10 +149,16 @@ export function GrenadesFinderLoader() {
 
   useEffect(() => () => { if (radarUrl) URL.revokeObjectURL(radarUrl); }, [radarUrl]);
 
+  const availablePlayers = useMemo(
+    () => [...new Set(throws.map((event) => event.throwerName))].sort((a, b) => a.localeCompare(b)),
+    [throws],
+  );
+
   const visible = useMemo(() => throws.filter((event) => {
     if (type !== 'all' && event.utilityType !== type) return false;
     if (round !== 'all' && event.roundNumber !== Number(round)) return false;
     if (side !== 'all' && event.throwerSide !== side) return false;
+    if (playerFilter !== 'all' && event.throwerName !== playerFilter) return false;
     const meta = eventMeta[event.id];
     if (favoritesOnly && !meta?.favorite) return false;
     if (tagFilter !== 'all' && !(meta?.tags ?? []).includes(tagFilter)) return false;
@@ -148,7 +169,7 @@ export function GrenadesFinderLoader() {
     return `${event.throwerName} ${event.utilityType} ${event.roundNumber} ${tagNames} ${callouts}`
       .toLocaleLowerCase()
       .includes(search.toLocaleLowerCase());
-  }), [throws, type, round, side, favoritesOnly, tagFilter, collectionEventIds, eventMeta, throwDetail, search]);
+  }), [throws, type, round, side, playerFilter, favoritesOnly, tagFilter, collectionEventIds, eventMeta, throwDetail, search]);
 
   const selected = visible.find((event) => event.id === selectedId) ?? visible[0] ?? null;
 
@@ -212,20 +233,66 @@ export function GrenadesFinderLoader() {
     }).catch(() => setRadarError('The selected PNG could not be decoded.'));
   };
 
-  const createHandoff = async () => {
-    if (!selected || !libraryPath || matchId === null || handoffBusy) return;
+  const createHandoff = async (): Promise<SavedEditHandoff | null> => {
+    if (!selected || !libraryPath || matchId === null || handoffBusy) return null;
     if (!Number.isInteger(lineupHoldMs) || lineupHoldMs < 250 || lineupHoldMs > 5000) {
-      setHandoffError('Choose a lineup pause between 250 and 5000 ms.'); return;
+      setHandoffError('Choose a lineup pause between 250 and 5000 ms.'); return null;
     }
-    setHandoffBusy(true); setHandoff(null); setHandoffError('');
+    setHandoffBusy(true); setHandoff(null); setHandoffError(''); setFilmStrikeLaunch(null); setFilmStrikeError('');
     try {
-      const saved = await invoke<{ eventId: number; directory: string; planPath: string;
-        projectPath: string; requestPath: string; filmcraftProjectPath: string | null;
-        throwTimelineMs: number; lineupHoldMs: number }>('csdm_export_edit_handoff',
-      { path: libraryPath, matchId, eventId: selected.id, lineupHoldMs });
+      const saved = await invoke<SavedEditHandoff>('csdm_export_edit_handoff',
+        { path: libraryPath, matchId, eventId: selected.id, lineupHoldMs });
       setHandoff(saved);
-    } catch (failure) { setHandoffError(describe(failure)); }
-    finally { setHandoffBusy(false); }
+      return saved;
+    } catch (failure) {
+      setHandoffError(describe(failure));
+      return null;
+    } finally {
+      setHandoffBusy(false);
+    }
+  };
+
+  const handleOpenInFilmStrike = async () => {
+    if (!selected || filmStrikeBusy) return;
+    setFilmStrikeBusy(true);
+    setFilmStrikeError('');
+    setFilmStrikeLaunch(null);
+    try {
+      let activeHandoff = handoff && handoff.eventId === selected.id ? handoff : null;
+      if (!activeHandoff) {
+        activeHandoff = await createHandoff();
+      }
+      if (!activeHandoff) return;
+      const targetProject = activeHandoff.filmcraftProjectPath || activeHandoff.projectPath;
+      const launched = await openInFilmStrike(targetProject);
+      setFilmStrikeLaunch(launched);
+    } catch (failure) {
+      setFilmStrikeError(describe(failure));
+    } finally {
+      setFilmStrikeBusy(false);
+    }
+  };
+
+  const handleExportDcn = async () => {
+    if (exportingDcn || visible.length === 0) return;
+    setExportingDcn(true);
+    setDcnError('');
+    setDcnReceipt(null);
+    try {
+      const receipt = await exportMatchDcnCatalog({
+        summary: detail.summary,
+        libraryPath,
+        matchId,
+        throws: visible,
+        eventMeta,
+        activeDetail: throwDetail,
+      });
+      setDcnReceipt(receipt);
+    } catch (failure) {
+      setDcnError(describe(failure));
+    } finally {
+      setExportingDcn(false);
+    }
   };
 
   const queueSelectedForCapture = async () => {
@@ -356,8 +423,8 @@ export function GrenadesFinderLoader() {
   };
 
   if (status === 'loading') return <Content><p role="status">Loading recorded utility paths...</p></Content>;
-  if (status === 'error') return <Content><div role="alert"><h1 className="text-subtitle">Could not open grenade finder</h1>
-    <p className="mt-8">{error}</p><Link to=".." className="mt-8 inline-block text-blue-600 underline">Back to utility</Link></div></Content>;
+  if (status === 'error') return <Content><div className="ds-surface p-20" role="alert"><h1 className="text-subtitle text-gray-900">Could not open grenade finder</h1>
+    <p className="mt-8 text-gray-700">{error}</p><Link to=".." className="mt-8 inline-block text-orange-400 underline">Back to utility</Link></div></Content>;
 
   const activeDetail = throwDetail && throwDetail.id === selected?.id ? throwDetail : null;
   const isFav = activeDetail?.favorite ?? (selected ? eventMeta[selected.id]?.favorite ?? false : false);
@@ -367,287 +434,556 @@ export function GrenadesFinderLoader() {
     ? Math.hypot(activeDetail.throwVelX, activeDetail.throwVelY, activeDetail.throwVelZ)
     : null;
 
-  return <Content>
-    <div className="mb-12 flex flex-wrap items-end justify-between gap-12">
-      <div><h1 className="text-title">Grenade finder</h1>
-        <p className="mt-4 max-w-[680px] text-gray-700">Select a recorded throw to inspect CsThrowBack kinematics, bounces, and callouts, open the 2D Viewer, queue 3-take capture, or save an offline edit plan.</p></div>
-      <p className="text-gray-700" data-finder-count={visible.length}>{visible.length} of {throws.length} throws</p>
-    </div>
-    {throws.length === 0 ? <div className="rounded-8 border border-gray-300 p-24" role="status">
-      No utility throws were recorded in this match. Import a demo with native utility events to use the finder.
-    </div> : <div className="flex min-h-[440px] flex-col gap-12 lg:flex-row">
-      <div className="flex min-h-0 w-full shrink-0 flex-col gap-8 lg:w-[380px]">
-        <label className="text-body-strong">Search player or grenade
-          <input aria-label="Search player or grenade" value={search} onChange={(event) => setSearch(event.target.value)}
-            className="mt-4 w-full rounded-4 border border-gray-400 bg-gray-75 p-8" /></label>
-        <div className="grid grid-cols-3 gap-8">
-          <label className="text-gray-700">Grenade<select aria-label="Grenade type" value={type} onChange={(event) => setType(event.target.value)}
-            className="mt-4 w-full rounded-4 border border-gray-400 bg-gray-75 p-8">
-            <option value="all">All</option>{[...new Set(throws.map((event) => event.utilityType))].sort().map((item) =>
-              <option key={item} value={item}>{labels[item] ?? item}</option>)}</select></label>
-          <label className="text-gray-700">Round<select aria-label="Round" value={round} onChange={(event) => setRound(event.target.value)}
-            className="mt-4 w-full rounded-4 border border-gray-400 bg-gray-75 p-8">
-            <option value="all">All</option>{[...new Set(throws.map((event) => event.roundNumber))].sort((a, b) => a - b).map((item) =>
-              <option key={item} value={item}>{item}</option>)}</select></label>
-          <label className="text-gray-700">Side<select aria-label="Side" value={side} onChange={(event) => setSide(event.target.value)}
-            className="mt-4 w-full rounded-4 border border-gray-400 bg-gray-75 p-8">
-            <option value="all">All</option><option value="CT">CT</option><option value="T">T</option></select></label>
+  return (
+    <Content>
+      <div className="ds-surface mb-12 flex flex-wrap items-center justify-between gap-12 p-16">
+        <div>
+          <div className="flex flex-wrap items-center gap-8">
+            <h1 className="text-title text-gray-900">Grenade finder</h1>
+            <span className="ds-pill ds-pill-accent ds-mono">{detail.summary.mapName}</span>
+            <PreflightStatusPill preflight={preflight} onRefresh={() => void refreshPreflight()} compact />
+          </div>
+          <p className="mt-4 max-w-[680px] text-gray-700">
+            Select a recorded throw to inspect CsThrowBack kinematics, bounces, and callouts, queue 3-take HLAE capture, open directly in FilmStrike, or export a DCN catalog.
+          </p>
         </div>
-        <div className="grid grid-cols-2 gap-8">
-          <label className="text-gray-700">Tag<select aria-label="Tag filter" value={tagFilter} onChange={(e) => setTagFilter(e.target.value)}
-            className="mt-4 w-full rounded-4 border border-gray-400 bg-gray-75 p-8">
-            <option value="all">All tags</option>
-            {allTags.map((tag) => <option key={tag.id} value={tag.name}>{tag.name}</option>)}
-          </select></label>
-          <label className="text-gray-700">Collection<select aria-label="Collection filter" value={collectionFilter} onChange={(e) => setCollectionFilter(e.target.value)}
-            className="mt-4 w-full rounded-4 border border-gray-400 bg-gray-75 p-8">
-            <option value="all">All collections</option>
-            {collections.map((col) => <option key={col.id} value={String(col.id)}>{col.name} ({col.eventCount})</option>)}
-          </select></label>
-        </div>
-        <label className="flex items-center gap-6 text-small text-gray-700">
-          <input type="checkbox" checked={favoritesOnly} onChange={(e) => setFavoritesOnly(e.target.checked)} />
-          Show favorites only
-        </label>
-        <div className="min-h-[280px] flex-1 overflow-auto rounded-8 border border-gray-300" role="listbox" aria-label="Recorded grenade throws">
-          {visible.length === 0 ? <p className="p-16 text-gray-700">No throws match these filters. Clear a filter or try another player.</p>
-            : visible.map((event) => {
-              const meta = eventMeta[event.id];
-              return <button key={event.id} type="button" role="option"
-                aria-selected={selected?.id === event.id} onClick={() => {
-                  setSelectedId(event.id); setManualZoom(null); setHandoff(null); setHandoffError('');
-                  setCaptureReceipt(null); setCaptureError('');
-                }}
-                data-throw-id={event.id}
-                className={`flex w-full items-center gap-8 border-b border-gray-300 p-8 text-left hover:bg-gray-100 ${selected?.id === event.id ? 'bg-blue-100' : ''}`}>
-                <span className="h-8 w-8 shrink-0 rounded-full" style={{ background: colors[event.utilityType] ?? '#9aa4b2' }} />
-                <span className="min-w-0 flex-1">
-                  <strong className="block truncate">{meta?.favorite ? '★ ' : ''}{event.throwerName}</strong>
-                  <span className="text-gray-700">{labels[event.utilityType] ?? event.utilityType} · Round {event.roundNumber} · {event.throwerSide || 'Side unknown'}</span>
-                </span>
-                <span className="tabular-nums text-gray-700">{event.throwTick}</span>
-              </button>;
-            })}
+        <div className="flex flex-wrap items-center gap-10">
+          <button
+            type="button"
+            disabled={exportingDcn || visible.length === 0}
+            onClick={() => void handleExportDcn()}
+            className="ds-btn-secondary"
+          >
+            {exportingDcn ? 'Exporting...' : `Export DCN Catalog (${visible.length})`}
+          </button>
+          <p className="ds-mono text-gray-700" data-finder-count={visible.length}>{visible.length} of {throws.length} throws</p>
         </div>
       </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-8 rounded-8 border border-gray-300 p-12" data-selected-throw={selected?.id ?? ''}>
-        {selected && <div className="flex flex-wrap items-center justify-between gap-8">
-          <div>
-            <div className="flex items-center gap-8">
-              <h2 className="text-subtitle">{labels[selected.utilityType] ?? selected.utilityType} · Round {selected.roundNumber}</h2>
-              <button
-                type="button"
-                disabled={!writable}
-                title={writable ? 'Toggle favorite throw' : 'Import into DemoStrike managed library to save favorites'}
-                onClick={() => void toggleFavorite()}
-                className="rounded border border-gray-400 px-8 py-2 text-small hover:bg-gray-100 disabled:opacity-40"
-              >
-                {isFav ? '★ Favorited' : '☆ Favorite'}
-              </button>
-            </div>
-            <p className="text-gray-700">{selected.throwerName} · tick {selected.throwTick}
-              {selected.detonateTick !== null ? ` · detonation ${selected.detonateTick}` : ''}
-              {activeDetail?.throwCalloutName || activeDetail?.landingCalloutName
-                ? ` · ${activeDetail?.throwCalloutName ?? 'Origin'} → ${activeDetail?.landingCalloutName ?? 'Target'}`
-                : ''}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-8">
-            {canSeek ? <Link className="rounded-4 bg-blue-600 px-12 py-8 text-white hover:bg-blue-700"
-              to={`/matches/${checksum}/viewer-2d/${selected.roundNumber}?tick=${selected.throwTick}`}>
-              Open at throw in 2D Viewer</Link> : <span className="text-gray-700">Throw tick is outside the recorded replay.</span>}
-            <label className="flex items-center gap-4 text-small text-gray-700">
-              <input type="checkbox" checked={groupUtilitySets} onChange={(e) => setGroupUtilitySets(e.target.checked)} />
-              Group 12s burst
+
+      {dcnError && <p role="alert" className="mb-12 rounded-8 border border-red-500/40 bg-red-500/10 p-10 text-red-400">{dcnError}</p>}
+      {dcnReceipt && (
+        <div role="status" className="mb-12 flex flex-wrap items-center justify-between gap-8 rounded-8 border border-green-500/40 bg-green-500/10 p-10 text-gray-900">
+          <span>
+            <strong>Exported DCN Catalog:</strong> <span className="ds-mono">{dcnReceipt.filename}</span> · {dcnReceipt.entryCount} throw(s).
+          </span>
+          <button type="button" onClick={() => setDcnReceipt(null)} className="ds-btn-ghost">Dismiss</button>
+        </div>
+      )}
+
+      {throws.length === 0 ? (
+        <div className="ds-surface p-24 text-gray-700" role="status">
+          No utility throws were recorded in this match. Import a demo with native utility events to use the finder.
+        </div>
+      ) : (
+        <div className="flex min-h-[460px] flex-col gap-12 lg:flex-row">
+          <div className="ds-panel flex min-h-0 w-full shrink-0 flex-col gap-8 p-12 lg:w-[380px]">
+            <label className="text-caption uppercase tracking-wide text-gray-700">
+              Search player or grenade
+              <input
+                aria-label="Search player or grenade"
+                placeholder="Player, callout, tag..."
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                className="mt-4 w-full rounded-4 border border-gray-400 bg-gray-75 px-8 py-6 text-body"
+              />
             </label>
-            <button
-              type="button"
-              data-queue-for-capture="true"
-              disabled={!writable || captureBusy}
-              title={writable ? 'Queue throw for 3-take HLAE capture' : 'External SQLite libraries open in read-only mode'}
-              onClick={() => void queueSelectedForCapture()}
-              className="rounded-4 bg-orange-500 px-12 py-8 font-medium text-white hover:bg-orange-600 disabled:opacity-50"
-            >
-              {captureBusy ? 'Queueing...' : 'Queue for Capture'}
-            </button>
-            <label className="flex items-center gap-4 text-gray-700">Lineup pause (ms)
-              <input aria-label="Lineup pause (ms)" type="number" min="250" max="5000" step="250"
-                value={lineupHoldMs} onChange={(event) => {
-                  setLineupHoldMs(Number(event.target.value)); setHandoff(null); setHandoffError('');
-                }} className="w-[78px] rounded-4 border border-gray-400 bg-gray-75 p-4 tabular-nums" /></label>
-            <button type="button" onClick={() => void createHandoff()} disabled={handoffBusy}
-              className="rounded-4 border border-gray-500 px-12 py-8 hover:bg-gray-100 disabled:opacity-50">
-              {handoffBusy ? 'Verifying source...' : 'Create offline edit plan'}
-            </button>
-          </div>
-        </div>}
-        {captureError && <p role="alert" className="rounded-4 border border-red-400 p-8 text-red-700">{captureError}</p>}
-        {captureReceipt && (
-          <div role="status" className="flex flex-wrap items-center justify-between gap-8 rounded-4 border border-green-500 p-8 text-gray-800">
-            <span>
-              <strong>Queued for Capture (Job #{captureReceipt.jobId}).</strong> {captureReceipt.eventIds.length} throw(s) staged in durable capture queue.
-            </span>
-            <Link to="/videos" className="text-blue-600 underline">Open Capture Queue</Link>
-          </div>
-        )}
-        {handoffError && <p role="alert" className="rounded-4 border border-red-400 p-8 text-red-700">{handoffError}</p>}
-        {handoff && handoff.eventId === selected?.id && <div role="status"
-          className="rounded-4 border border-green-500 p-8 text-gray-800">
-          <strong>Offline plan saved locally.</strong> The POV and third-person lanes share a {handoff.lineupHoldMs / 1000}s lineup pause.
-          ClipStrike and FilmCraft projects contain editable cues and empty camera tracks. No capture or media was created.
-          <details className="mt-4"><summary className="cursor-pointer text-blue-600 underline">Show saved file paths</summary>
-            <div className="mt-4 break-all text-small">CSthrowback request: {handoff.requestPath}</div>
-            <div className="break-all text-small">Plan: {handoff.planPath}</div>
-            <div className="break-all text-small">Project: {handoff.projectPath}</div>
-            {handoff.filmcraftProjectPath && <div className="break-all text-small">FilmCraft: {handoff.filmcraftProjectPath}</div>}
-          </details>
-        </div>}
-        {!map ? <div className="flex min-h-[340px] items-center justify-center bg-gray-100 p-16 text-center text-gray-700">
-          This map has no verified CSDM coordinate calibration. Throw details remain available in the list.
-        </div> : <div className="relative min-h-[340px] flex-1 overflow-hidden bg-[#1c2228]">
-          <svg viewBox={`${viewX} ${viewY} ${viewSize} ${viewSize}`} className="absolute size-full" role="img"
-            aria-label={selectedPath.length >= 2 ? `Recorded ${selected?.utilityType} trajectory` : 'Radar with no recorded path'}>
-            {radarUrl ? <image href={radarUrl} width="1024" height="1024" /> : <>
-              <rect width="1024" height="1024" fill="#1c2228" />
-              {Array.from({ length: 17 }, (_, index) => <g key={index} stroke="#35414d" strokeWidth="1">
-                <path d={`M ${index * 64} 0 V 1024 M 0 ${index * 64} H 1024`} /></g>)}</>}
-            {visible.filter((event) => event.id !== selected?.id).map((event) =>
-              <circle key={event.id} cx={x(event.throwPosition[0])} cy={y(event.throwPosition[1])}
-                r="7" fill={colors[event.utilityType] ?? '#9aa4b2'} opacity=".45" />)}
-            {selectedPath.length >= 2 && <><polyline fill="none" stroke="#17202a" strokeWidth="15"
-              strokeLinecap="round" strokeLinejoin="round"
-              points={pathPixels.map((point) => point.join(',')).join(' ')} />
-              <polyline fill="none" stroke={colors[selected!.utilityType] ?? '#fff'} strokeWidth="8"
-                strokeLinecap="round" strokeLinejoin="round"
-                points={pathPixels.map((point) => point.join(',')).join(' ')} /></>}
-            {selectedBounces.map((bounce, idx) => (
-              <circle key={`bounce-${idx}-${bounce[0]}`} cx={x(bounce[1])} cy={y(bounce[2])}
-                r="8" fill="#fbbf24" stroke="#17202a" strokeWidth="3" />
-            ))}
-            {selected && <><circle cx={x(selected.throwPosition[0])} cy={y(selected.throwPosition[1])}
-              r="13" fill="#fff" stroke="#17202a" strokeWidth="4" />
-              {selectedPath.length >= 2 && <circle cx={x(selectedPath.at(-1)![1])} cy={y(selectedPath.at(-1)![2])}
-                r="13" fill={colors[selected.utilityType] ?? '#fff'} stroke="#17202a" strokeWidth="4" />}</>}
-          </svg>
-          {selectedPath.length >= 2 && <div className="absolute right-8 top-8 flex gap-4 rounded-4 bg-[#15202add] p-4 text-white" aria-label="Map zoom controls">
-            <button type="button" aria-label="Zoom out" className="rounded-4 px-8 py-4 hover:bg-gray-600"
-              onClick={() => setManualZoom(Math.max(1, zoom / 1.4))}>−</button>
-            <button type="button" aria-label="Fit selected path" className="rounded-4 px-8 py-4 hover:bg-gray-600"
-              onClick={() => setManualZoom(null)}>Fit path</button>
-            <button type="button" aria-label="Full map" className="rounded-4 px-8 py-4 hover:bg-gray-600"
-              onClick={() => setManualZoom(1)}>Full map</button>
-            <button type="button" aria-label="Zoom in" className="rounded-4 px-8 py-4 hover:bg-gray-600"
-              onClick={() => setManualZoom(Math.min(4, zoom * 1.4))}>+</button>
-          </div>}
-          {!radarUrl && <p className="absolute bottom-8 left-8 rounded bg-[#15202acc] px-8 py-4 text-white">Coordinate grid · local radar not selected</p>}
-        </div>}
-        {selected && <div className="flex flex-wrap items-center justify-between gap-8 text-gray-700">
-          <span>{selectedPath.length >= 2 ? `${selectedPath.length} measured path points${selectedBounces.length > 0 ? ` · ${selectedBounces.length} bounce(s)` : ''} · white = throw · colored = last observed position`
-            : 'Path unavailable for this throw; no trajectory was recorded.'}</span>
-          {map && <label className="cursor-pointer text-blue-600 underline">Choose local radar PNG
-            <input className="sr-only" type="file" accept="image/png" aria-label="Choose local radar PNG"
-              onChange={(event) => chooseRadar(event.target.files?.[0])} /></label>}
-        </div>}
-        {radarError && <p role="alert" className="text-red-600">{radarError}</p>}
-
-        {selected && (
-          <section aria-label="CsThrowBack throw inspector" className="mt-4 grid grid-cols-1 gap-12 rounded-8 border border-gray-300 bg-gray-50 p-12 lg:grid-cols-2">
-            <div>
-              <h3 className="text-body-strong">CsThrowBack kinematics &amp; attribution</h3>
-              <dl className="mt-8 grid grid-cols-2 gap-x-12 gap-y-4 text-small">
-                <div><dt className="text-gray-700">Pitch / Yaw</dt><dd className="tabular-nums">
-                  {activeDetail?.throwPitch !== null && activeDetail?.throwPitch !== undefined
-                    ? `${activeDetail.throwPitch.toFixed(2)}° / ${(activeDetail.throwYaw ?? 0).toFixed(2)}°`
-                    : 'Unavailable'}
-                </dd></div>
-                <div><dt className="text-gray-700">Release speed</dt><dd className="tabular-nums">
-                  {throwSpeed !== null ? `${throwSpeed.toFixed(1)} u/s` : 'Unavailable'}
-                </dd></div>
-                <div><dt className="text-gray-700">Throw stance</dt><dd>
-                  {activeDetail && (activeDetail.throwIsDucking !== null || activeDetail.throwIsAirborne !== null)
-                    ? `${activeDetail.throwIsDucking ? 'Crouched' : 'Standing'} · ${activeDetail.throwIsAirborne ? 'Jump-throw' : 'Grounded'}`
-                    : 'Unavailable'}
-                </dd></div>
-                <div><dt className="text-gray-700">Callout route</dt><dd>
-                  {activeDetail?.throwCalloutName || activeDetail?.landingCalloutName
-                    ? `${activeDetail?.throwCalloutName ?? '—'} → ${activeDetail?.landingCalloutName ?? '—'}`
-                    : 'Unavailable'}
-                </dd></div>
-                <div><dt className="text-gray-700">Enemies blinded (facing)</dt><dd className="tabular-nums">
-                  {activeDetail?.enemiesBlinded ?? 'Unavailable'}
-                  {activeDetail?.enemiesFlashedFacing !== null && activeDetail?.enemiesFlashedFacing !== undefined
-                    ? ` (${activeDetail.enemiesFlashedFacing} facing)`
-                    : ''}
-                </dd></div>
-                <div><dt className="text-gray-700">Enemy blind / Enemy DMG</dt><dd className="tabular-nums">
-                  {activeDetail?.blindEnemyDuration !== null && activeDetail?.blindEnemyDuration !== undefined
-                    ? `${activeDetail.blindEnemyDuration.toFixed(2)}s`
-                    : '—'}
-                  {' / '}
-                  {activeDetail?.damageEnemy ?? '—'}
-                </dd></div>
-              </dl>
+            <div className="grid grid-cols-3 gap-8">
+              <label className="text-caption text-gray-700">
+                Grenade
+                <select
+                  aria-label="Grenade type"
+                  value={type}
+                  onChange={(event) => setType(event.target.value)}
+                  className="mt-4 w-full rounded-4 border border-gray-400 bg-gray-75 px-6 py-6 text-body"
+                >
+                  <option value="all">All</option>
+                  {[...new Set(throws.map((event) => event.utilityType))].sort().map((item) =>
+                    <option key={item} value={item}>{labels[item] ?? item}</option>)}
+                </select>
+              </label>
+              <label className="text-caption text-gray-700">
+                Round
+                <select
+                  aria-label="Round"
+                  value={round}
+                  onChange={(event) => setRound(event.target.value)}
+                  className="mt-4 w-full rounded-4 border border-gray-400 bg-gray-75 px-6 py-6 text-body"
+                >
+                  <option value="all">All</option>
+                  {[...new Set(throws.map((event) => event.roundNumber))].sort((a, b) => a - b).map((item) =>
+                    <option key={item} value={item}>{item}</option>)}
+                </select>
+              </label>
+              <label className="text-caption text-gray-700">
+                Side
+                <select
+                  aria-label="Side"
+                  value={side}
+                  onChange={(event) => setSide(event.target.value)}
+                  className="mt-4 w-full rounded-4 border border-gray-400 bg-gray-75 px-6 py-6 text-body"
+                >
+                  <option value="all">All</option>
+                  <option value="CT">CT</option>
+                  <option value="T">T</option>
+                </select>
+              </label>
             </div>
-
-            <div className="flex flex-col gap-8">
-              <h3 className="text-body-strong">Tags &amp; collections {!writable && <span className="font-normal text-gray-700">(read-only external library)</span>}</h3>
-              {curationError && <p role="alert" className="text-small text-red-600">{curationError}</p>}
-              <div className="flex flex-wrap items-center gap-6">
-                {selectedTagNames.map((tagName) => (
-                  <span key={tagName} className="inline-flex items-center gap-4 rounded bg-gray-200 px-8 py-2 text-small">
-                    {tagName}
-                    {writable && (
-                      <button type="button" aria-label={`Remove tag ${tagName}`} onClick={() => void removeTagByName(tagName)} className="text-gray-700 hover:text-red-600">×</button>
-                    )}
-                  </span>
-                ))}
-                {writable && (
-                  <div className="flex items-center gap-4">
-                    <input
-                      aria-label="New utility tag"
-                      placeholder="Add tag..."
-                      value={newTagInput}
-                      onChange={(e) => setNewTagInput(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === 'Enter') void addTag(); }}
-                      className="w-[120px] rounded border border-gray-400 bg-gray-75 px-6 py-2 text-small"
-                    />
-                    <button type="button" onClick={() => void addTag()} className="rounded border border-gray-400 px-8 py-2 text-small hover:bg-gray-100">Add</button>
-                  </div>
-                )}
-              </div>
-
-              {writable && (
-                <div className="flex flex-wrap items-center gap-6 text-small">
-                  {collections.map((col) => {
-                    const isMember = (activeDetail?.collectionIds ?? []).includes(col.id);
-                    return (
-                      <button
-                        key={col.id}
-                        type="button"
-                        onClick={() => void toggleCollectionMembership(col.id, isMember)}
-                        className={`rounded border px-8 py-2 ${isMember ? 'border-blue-600 bg-blue-100 text-blue-800' : 'border-gray-400 hover:bg-gray-100'}`}
-                      >
-                        {isMember ? '✓ ' : '+ '}{col.name}
-                      </button>
-                    );
-                  })}
-                  <input
-                    aria-label="New utility collection"
-                    placeholder="New collection..."
-                    value={newCollectionInput}
-                    onChange={(e) => setNewCollectionInput(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter') void createCollectionAndAssign(); }}
-                    className="w-[140px] rounded border border-gray-400 bg-gray-75 px-6 py-2"
-                  />
-                  <button type="button" onClick={() => void createCollectionAndAssign()} className="rounded border border-gray-400 px-8 py-2 hover:bg-gray-100">
-                    Create
-                  </button>
-                </div>
+            <label className="text-caption text-gray-700">
+              Player
+              <select
+                aria-label="Player"
+                value={playerFilter}
+                onChange={(e) => setPlayerFilter(e.target.value)}
+                className="mt-4 w-full rounded-4 border border-gray-400 bg-gray-75 px-6 py-6 text-body"
+              >
+                <option value="all">All players ({availablePlayers.length})</option>
+                {availablePlayers.map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
+            </label>
+            <div className="grid grid-cols-2 gap-8">
+              <label className="text-caption text-gray-700">
+                Tag
+                <select
+                  aria-label="Tag filter"
+                  value={tagFilter}
+                  onChange={(e) => setTagFilter(e.target.value)}
+                  className="mt-4 w-full rounded-4 border border-gray-400 bg-gray-75 px-6 py-6 text-body"
+                >
+                  <option value="all">All tags</option>
+                  {allTags.map((tag) => <option key={tag.id} value={tag.name}>{tag.name}</option>)}
+                </select>
+              </label>
+              <label className="text-caption text-gray-700">
+                Collection
+                <select
+                  aria-label="Collection filter"
+                  value={collectionFilter}
+                  onChange={(e) => setCollectionFilter(e.target.value)}
+                  className="mt-4 w-full rounded-4 border border-gray-400 bg-gray-75 px-6 py-6 text-body"
+                >
+                  <option value="all">All collections</option>
+                  {collections.map((col) => <option key={col.id} value={String(col.id)}>{col.name} ({col.eventCount})</option>)}
+                </select>
+              </label>
+            </div>
+            <label className="flex items-center gap-6 text-caption text-gray-700">
+              <input type="checkbox" checked={favoritesOnly} onChange={(e) => setFavoritesOnly(e.target.checked)} />
+              Show favorites only
+            </label>
+            <div className="min-h-[280px] flex-1 overflow-auto rounded-8 border border-gray-300 bg-gray-50" role="listbox" aria-label="Recorded grenade throws">
+              {visible.length === 0 ? (
+                <p className="p-16 text-gray-700">No throws match these filters. Clear a filter or try another player.</p>
+              ) : (
+                visible.map((event) => {
+                  const meta = eventMeta[event.id];
+                  const isSel = selected?.id === event.id;
+                  return (
+                    <button
+                      key={event.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isSel}
+                      onClick={() => {
+                        setSelectedId(event.id); setManualZoom(null); setHandoff(null); setHandoffError('');
+                        setCaptureReceipt(null); setCaptureError(''); setFilmStrikeLaunch(null); setFilmStrikeError('');
+                      }}
+                      data-throw-id={event.id}
+                      className={`flex w-full cursor-pointer items-center gap-8 border-b border-gray-300 p-8 text-left transition-colors hover:bg-gray-200 ${
+                        isSel ? 'border-l-2 border-l-orange-500 bg-orange-500/15' : ''
+                      }`}
+                    >
+                      <span className="h-8 w-8 shrink-0 rounded-full" style={{ background: colors[event.utilityType] ?? '#94a3b8' }} />
+                      <span className="min-w-0 flex-1">
+                        <strong className="block truncate text-gray-900">{meta?.favorite ? '★ ' : ''}{event.throwerName}</strong>
+                        <span className="text-caption text-gray-700">
+                          {labels[event.utilityType] ?? event.utilityType} · R{event.roundNumber} · {event.throwerSide || 'Side unknown'}
+                        </span>
+                      </span>
+                      <span className="ds-mono text-caption text-gray-700">{event.throwTick}</span>
+                    </button>
+                  );
+                })
               )}
             </div>
-          </section>
-        )}
-      </div>
-    </div>}
-  </Content>;
+          </div>
+
+          <div className="ds-surface flex min-w-0 flex-1 flex-col gap-10 p-16" data-selected-throw={selected?.id ?? ''}>
+            {selected && (
+              <div className="flex flex-wrap items-start justify-between gap-10 border-b border-gray-300 pb-12">
+                <div>
+                  <div className="flex flex-wrap items-center gap-8">
+                    <h2 className="text-subtitle text-gray-900">{labels[selected.utilityType] ?? selected.utilityType} · Round {selected.roundNumber}</h2>
+                    <button
+                      type="button"
+                      disabled={!writable}
+                      title={writable ? 'Toggle favorite throw' : 'Import into DemoStrike managed library to save favorites'}
+                      onClick={() => void toggleFavorite()}
+                      className={isFav ? 'ds-chip ds-chip-active' : 'ds-chip'}
+                    >
+                      {isFav ? '★ Favorited' : '☆ Favorite'}
+                    </button>
+                  </div>
+                  <p className="ds-mono mt-4 text-caption text-gray-700">
+                    {selected.throwerName} · tick {selected.throwTick}
+                    {selected.detonateTick !== null ? ` · detonation ${selected.detonateTick}` : ''}
+                    {activeDetail?.throwCalloutName || activeDetail?.landingCalloutName
+                      ? ` · ${activeDetail?.throwCalloutName ?? 'Origin'} → ${activeDetail?.landingCalloutName ?? 'Target'}`
+                      : ''}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-8">
+                  {canSeek ? (
+                    <Link
+                      className="ds-btn-secondary no-underline"
+                      to={`/matches/${checksum}/viewer-2d/${selected.roundNumber}?tick=${selected.throwTick}`}
+                    >
+                      Open at throw in 2D Viewer
+                    </Link>
+                  ) : (
+                    <span className="text-caption text-gray-700">Throw tick is outside the recorded replay.</span>
+                  )}
+
+                  <label className="flex items-center gap-4 text-caption text-gray-700">
+                    <input type="checkbox" checked={groupUtilitySets} onChange={(e) => setGroupUtilitySets(e.target.checked)} />
+                    Group 12s burst
+                  </label>
+
+                  <button
+                    type="button"
+                    data-queue-for-capture="true"
+                    disabled={!writable || captureBusy}
+                    title={writable ? 'Queue throw for 3-take HLAE capture' : 'External SQLite libraries open in read-only mode'}
+                    onClick={() => void queueSelectedForCapture()}
+                    className="ds-btn-strike"
+                  >
+                    {captureBusy ? 'Queueing...' : 'Queue for Capture'}
+                  </button>
+
+                  <label className="flex items-center gap-4 text-caption text-gray-700">
+                    Lineup pause (ms)
+                    <input
+                      aria-label="Lineup pause (ms)"
+                      type="number"
+                      min="250"
+                      max="5000"
+                      step="250"
+                      value={lineupHoldMs}
+                      onChange={(event) => {
+                        setLineupHoldMs(Number(event.target.value)); setHandoff(null); setHandoffError('');
+                      }}
+                      className="ds-mono w-[78px] rounded-4 border border-gray-400 bg-gray-75 px-6 py-4 text-body"
+                    />
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={() => void createHandoff()}
+                    disabled={handoffBusy}
+                    className="ds-btn-secondary"
+                  >
+                    {handoffBusy ? 'Verifying source...' : 'Create offline edit plan'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenInFilmStrike()}
+                    disabled={filmStrikeBusy || handoffBusy}
+                    title="Export edit plan if needed and launch FilmStrike desktop editor with the .fcproj"
+                    className="ds-btn-secondary border-orange-500/50 text-orange-400 hover:border-orange-400"
+                  >
+                    {filmStrikeBusy ? 'Launching FilmStrike...' : 'Open in FilmStrike'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {captureError && <p role="alert" className="rounded-8 border border-red-500/40 bg-red-500/10 p-10 text-red-400">{captureError}</p>}
+            {captureReceipt && (
+              <div role="status" className="flex flex-wrap items-center justify-between gap-8 rounded-8 border border-green-500/40 bg-green-500/10 p-10 text-gray-900">
+                <span>
+                  <strong>Queued for Capture (Job #{captureReceipt.jobId}).</strong> {captureReceipt.eventIds.length} throw(s) staged in durable capture queue.
+                </span>
+                <Link to="/videos" className="text-orange-400 underline">Open Capture Queue →</Link>
+              </div>
+            )}
+
+            {filmStrikeError && (
+              <p role="alert" className="rounded-8 border border-red-500/40 bg-red-500/10 p-10 text-red-400">
+                FilmStrike handoff failed: {filmStrikeError}
+              </p>
+            )}
+            {filmStrikeLaunch && (
+              <div role="status" className="rounded-8 border border-green-500/40 bg-green-500/10 p-10 text-gray-900">
+                <strong>Launched FilmStrike</strong> (PID <span className="ds-mono">{filmStrikeLaunch.launchedPid}</span>) with{' '}
+                <span className="ds-mono break-all">{filmStrikeLaunch.projectPath}</span>.
+              </div>
+            )}
+
+            {handoffError && <p role="alert" className="rounded-8 border border-red-500/40 bg-red-500/10 p-10 text-red-400">{handoffError}</p>}
+            {handoff && handoff.eventId === selected?.id && (
+              <div role="status" className="rounded-8 border border-green-500/40 bg-green-500/10 p-10 text-gray-900">
+                <strong>Offline plan saved locally.</strong> The POV and third-person lanes share a {handoff.lineupHoldMs / 1000}s lineup pause.
+                ClipStrike and FilmCraft projects contain editable cues and empty camera tracks. No capture or media was created.
+                <details className="mt-4">
+                  <summary className="cursor-pointer text-orange-400 underline">Show saved file paths</summary>
+                  <div className="ds-mono mt-4 break-all text-caption">CSthrowback request: {handoff.requestPath}</div>
+                  <div className="ds-mono break-all text-caption">Plan: {handoff.planPath}</div>
+                  <div className="ds-mono break-all text-caption">Project: {handoff.projectPath}</div>
+                  {handoff.filmcraftProjectPath && <div className="ds-mono break-all text-caption">FilmCraft: {handoff.filmcraftProjectPath}</div>}
+                </details>
+              </div>
+            )}
+
+            {!map ? (
+              <div className="flex min-h-[340px] items-center justify-center rounded-8 border border-gray-300 bg-gray-75 p-16 text-center text-gray-700">
+                This map has no verified CSDM coordinate calibration. Throw details remain available in the list.
+              </div>
+            ) : (
+              <div className="relative min-h-[340px] flex-1 overflow-hidden rounded-8 border border-gray-300 bg-[#0d1017]">
+                <svg
+                  viewBox={`${viewX} ${viewY} ${viewSize} ${viewSize}`}
+                  className="absolute size-full"
+                  role="img"
+                  aria-label={selectedPath.length >= 2 ? `Recorded ${selected?.utilityType} trajectory` : 'Radar with no recorded path'}
+                >
+                  {radarUrl ? (
+                    <image href={radarUrl} width="1024" height="1024" />
+                  ) : (
+                    <>
+                      <rect width="1024" height="1024" fill="#0d1017" />
+                      {Array.from({ length: 17 }, (_, index) => (
+                        <g key={index} stroke={index % 4 === 0 ? '#263147' : '#182030'} strokeWidth={index % 4 === 0 ? '2' : '1'}>
+                          <path d={`M ${index * 64} 0 V 1024 M 0 ${index * 64} H 1024`} />
+                        </g>
+                      ))}
+                    </>
+                  )}
+                  {visible.filter((event) => event.id !== selected?.id).map((event) => (
+                    <circle
+                      key={event.id}
+                      cx={x(event.throwPosition[0])}
+                      cy={y(event.throwPosition[1])}
+                      r="7"
+                      fill={colors[event.utilityType] ?? '#94a3b8'}
+                      opacity=".45"
+                    />
+                  ))}
+                  {selectedPath.length >= 2 && (
+                    <>
+                      <polyline
+                        fill="none"
+                        stroke="#0d1017"
+                        strokeWidth="15"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        points={pathPixels.map((point) => point.join(',')).join(' ')}
+                      />
+                      <polyline
+                        fill="none"
+                        stroke={colors[selected!.utilityType] ?? '#f97316'}
+                        strokeWidth="8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        points={pathPixels.map((point) => point.join(',')).join(' ')}
+                      />
+                    </>
+                  )}
+                  {selectedBounces.map((bounce, idx) => (
+                    <circle
+                      key={`bounce-${idx}-${bounce[0]}`}
+                      cx={x(bounce[1])}
+                      cy={y(bounce[2])}
+                      r="8"
+                      fill="#f97316"
+                      stroke="#0d1017"
+                      strokeWidth="3"
+                    />
+                  ))}
+                  {selected && (
+                    <>
+                      <circle
+                        cx={x(selected.throwPosition[0])}
+                        cy={y(selected.throwPosition[1])}
+                        r="13"
+                        fill="#ffffff"
+                        stroke="#0d1017"
+                        strokeWidth="4"
+                      />
+                      {selectedPath.length >= 2 && (
+                        <circle
+                          cx={x(selectedPath.at(-1)![1])}
+                          cy={y(selectedPath.at(-1)![2])}
+                          r="13"
+                          fill={colors[selected.utilityType] ?? '#f97316'}
+                          stroke="#0d1017"
+                          strokeWidth="4"
+                        />
+                      )}
+                    </>
+                  )}
+                </svg>
+
+                {selectedPath.length >= 2 && (
+                  <div className="absolute right-8 top-8 flex gap-4 rounded-8 border border-gray-300 bg-[#0d1017e8] p-4 text-gray-900" aria-label="Map zoom controls">
+                    <button type="button" aria-label="Zoom out" className="ds-btn-ghost px-8 py-4" onClick={() => setManualZoom(Math.max(1, zoom / 1.4))}>−</button>
+                    <button type="button" aria-label="Fit selected path" className="ds-btn-ghost px-8 py-4" onClick={() => setManualZoom(null)}>Fit path</button>
+                    <button type="button" aria-label="Full map" className="ds-btn-ghost px-8 py-4" onClick={() => setManualZoom(1)}>Full map</button>
+                    <button type="button" aria-label="Zoom in" className="ds-btn-ghost px-8 py-4" onClick={() => setManualZoom(Math.min(4, zoom * 1.4))}>+</button>
+                  </div>
+                )}
+
+                {!radarUrl && (
+                  <p className="ds-mono absolute bottom-8 left-8 rounded-4 border border-gray-300 bg-[#0d1017e0] px-10 py-4 text-caption text-gray-800">
+                    Coordinate grid · local radar not selected
+                  </p>
+                )}
+              </div>
+            )}
+
+            {selected && (
+              <div className="flex flex-wrap items-center justify-between gap-8 text-caption text-gray-700">
+                <span>
+                  {selectedPath.length >= 2
+                    ? `${selectedPath.length} measured path points${selectedBounces.length > 0 ? ` · ${selectedBounces.length} bounce(s)` : ''} · white = throw · colored = last observed position`
+                    : 'Path unavailable for this throw; no trajectory was recorded.'}
+                </span>
+                {map && (
+                  <label className="cursor-pointer text-orange-400 underline">
+                    Choose local radar PNG
+                    <input
+                      className="sr-only"
+                      type="file"
+                      accept="image/png"
+                      aria-label="Choose local radar PNG"
+                      onChange={(event) => chooseRadar(event.target.files?.[0])}
+                    />
+                  </label>
+                )}
+              </div>
+            )}
+            {radarError && <p role="alert" className="text-red-400">{radarError}</p>}
+
+            {selected && (
+              <section aria-label="CsThrowBack throw inspector" className="ds-panel mt-4 grid grid-cols-1 gap-12 p-12 lg:grid-cols-2">
+                <div>
+                  <h3 className="text-caption uppercase tracking-wide text-gray-600">CsThrowBack kinematics &amp; attribution</h3>
+                  <dl className="mt-8 grid grid-cols-2 gap-x-12 gap-y-6 text-caption">
+                    <div>
+                      <dt className="text-gray-600">Pitch / Yaw</dt>
+                      <dd className="ds-mono text-gray-900">
+                        {activeDetail?.throwPitch !== null && activeDetail?.throwPitch !== undefined
+                          ? `${activeDetail.throwPitch.toFixed(2)}° / ${(activeDetail.throwYaw ?? 0).toFixed(2)}°`
+                          : 'Unavailable'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-gray-600">Release speed</dt>
+                      <dd className="ds-mono text-gray-900">
+                        {throwSpeed !== null ? `${throwSpeed.toFixed(1)} u/s` : 'Unavailable'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-gray-600">Throw stance</dt>
+                      <dd className="text-gray-900">
+                        {activeDetail && (activeDetail.throwIsDucking !== null || activeDetail.throwIsAirborne !== null)
+                          ? `${activeDetail.throwIsDucking ? 'Crouched' : 'Standing'} · ${activeDetail.throwIsAirborne ? 'Jump-throw' : 'Grounded'}`
+                          : 'Unavailable'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-gray-600">Callout route</dt>
+                      <dd className="text-gray-900">
+                        {activeDetail?.throwCalloutName || activeDetail?.landingCalloutName
+                          ? `${activeDetail?.throwCalloutName ?? '—'} → ${activeDetail?.landingCalloutName ?? '—'}`
+                          : 'Unavailable'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-gray-600">Enemies blinded (facing)</dt>
+                      <dd className="ds-mono text-gray-900">
+                        {activeDetail?.enemiesBlinded ?? 'Unavailable'}
+                        {activeDetail?.enemiesFlashedFacing !== null && activeDetail?.enemiesFlashedFacing !== undefined
+                          ? ` (${activeDetail.enemiesFlashedFacing} facing)`
+                          : ''}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-gray-600">Enemy blind / Enemy DMG</dt>
+                      <dd className="ds-mono text-gray-900">
+                        {activeDetail?.blindEnemyDuration !== null && activeDetail?.blindEnemyDuration !== undefined
+                          ? `${activeDetail.blindEnemyDuration.toFixed(2)}s`
+                          : '—'}
+                        {' / '}
+                        {activeDetail?.damageEnemy ?? '—'}
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+
+                <div className="flex flex-col gap-8">
+                  <h3 className="text-caption uppercase tracking-wide text-gray-600">
+                    Tags &amp; collections {!writable && <span className="normal-case text-gray-700">(read-only external library)</span>}
+                  </h3>
+                  {curationError && <p role="alert" className="text-caption text-red-400">{curationError}</p>}
+                  <div className="flex flex-wrap items-center gap-6">
+                    {selectedTagNames.map((tagName) => (
+                      <span key={tagName} className="ds-pill">
+                        {tagName}
+                        {writable && (
+                          <button type="button" aria-label={`Remove tag ${tagName}`} onClick={() => void removeTagByName(tagName)} className="ml-2 cursor-pointer border-0 bg-transparent text-gray-700 hover:text-red-400">×</button>
+                        )}
+                      </span>
+                    ))}
+                    {writable && (
+                      <div className="flex items-center gap-4">
+                        <input
+                          aria-label="New utility tag"
+                          placeholder="Add tag..."
+                          value={newTagInput}
+                          onChange={(e) => setNewTagInput(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === 'Enter') void addTag(); }}
+                          className="w-[120px] rounded-4 border border-gray-400 bg-gray-75 px-6 py-2 text-caption"
+                        />
+                        <button type="button" onClick={() => void addTag()} className="ds-btn-secondary py-2 text-caption">Add</button>
+                      </div>
+                    )}
+                  </div>
+
+                  {writable && (
+                    <div className="flex flex-wrap items-center gap-6 text-caption">
+                      {collections.map((col) => {
+                        const isMember = (activeDetail?.collectionIds ?? []).includes(col.id);
+                        return (
+                          <button
+                            key={col.id}
+                            type="button"
+                            onClick={() => void toggleCollectionMembership(col.id, isMember)}
+                            className={isMember ? 'ds-chip ds-chip-active' : 'ds-chip'}
+                          >
+                            {isMember ? '✓ ' : '+ '}{col.name}
+                          </button>
+                        );
+                      })}
+                      <input
+                        aria-label="New utility collection"
+                        placeholder="New collection..."
+                        value={newCollectionInput}
+                        onChange={(e) => setNewCollectionInput(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') void createCollectionAndAssign(); }}
+                        className="w-[140px] rounded-4 border border-gray-400 bg-gray-75 px-6 py-2 text-caption"
+                      />
+                      <button type="button" onClick={() => void createCollectionAndAssign()} className="ds-btn-secondary py-2 text-caption">
+                        Create
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+          </div>
+        </div>
+      )}
+    </Content>
+  );
 }

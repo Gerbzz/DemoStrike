@@ -24,7 +24,7 @@ use crate::capture_qc::{
 };
 use crate::capture_request::{
     CaptureRequest, CaptureRequestOptions, CrosshairMode, PlannedTake, ThirdPersonPreset,
-    build_capture_request_with_options, hash_source, is_supported_capture_request_version,
+    build_batch_requests, hash_source, is_supported_capture_request_version,
 };
 use crate::config_guard::ConfigJournalGuard;
 use crate::event_pilot::{
@@ -295,6 +295,9 @@ pub fn validate_batch_runtime_preflight(
             preflight.issues.join("; ")
         ));
     }
+    if preflight.event_id.is_none() || preflight.demo_sha256.is_none() {
+        return Err("batch capture requires preflight of a selected throw and source demo".into());
+    }
     let (Some(cs2_ver), Some(hlae_ver)) = (
         preflight.cs2_patch_version.as_deref(),
         preflight.hlae_version.as_deref(),
@@ -397,6 +400,20 @@ pub struct CaptureQueueItem {
 pub struct CaptureJobDetail {
     pub job: CaptureJobRecord,
     pub items: Vec<CaptureQueueItem>,
+    #[serde(default)]
+    pub radar: Vec<RadarTask>,
+}
+
+/// Radar is produced offline once per event, independently of the three HLAE takes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RadarTask {
+    pub event_id: i64,
+    pub status: String,
+    pub lineup_hold_ms: i64,
+    pub hold_tick: Option<i64>,
+    pub report: Option<crate::replay2d::RadarRenderReport>,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -513,7 +530,18 @@ pub fn ensure_capture_queue_schema(conn: &Connection) -> Result<(), String> {
              UNIQUE(job_id, event_id, camera_role)
          );
          CREATE INDEX IF NOT EXISTS idx_capture_items_job_phase
-             ON capture_queue_items(job_id, phase_order, start_tick, event_id);",
+             ON capture_queue_items(job_id, phase_order, start_tick, event_id);
+         CREATE TABLE IF NOT EXISTS capture_radar_tasks (
+             job_id INTEGER NOT NULL REFERENCES capture_jobs(id) ON DELETE CASCADE,
+             event_id INTEGER NOT NULL,
+             request_sha256 TEXT NOT NULL,
+             status TEXT NOT NULL CHECK(status IN ('queued','rendering','completed','failed')),
+             lineup_hold_ms INTEGER NOT NULL,
+             hold_tick INTEGER,
+             report TEXT,
+             error TEXT,
+             PRIMARY KEY(job_id,event_id)
+         );",
     )
     .map_err(|e| format!("cannot initialize capture queue schema: {e}"))
 }
@@ -561,25 +589,42 @@ impl CaptureQueueStore {
         if event_ids.is_empty() {
             return Err("select at least one grenade throw to enqueue".into());
         }
-        let mut requests = Vec::with_capacity(event_ids.len());
-        let mut seen = HashMap::new();
-        for &event_id in event_ids {
-            if seen.insert(event_id, ()).is_some() {
-                continue;
-            }
-            requests.push(build_capture_request_with_options(
-                match_database,
-                event_id,
-                request_options,
-            )?);
-        }
-        self.enqueue_capture_requests(&requests, options)
+        let requests = build_batch_requests(match_database, event_ids, request_options)?;
+        // build_batch_requests has already verified each distinct source.
+        self.enqueue_verified_requests(&requests, options)
     }
 
     /// Validates `requests`, groups throws by `(match_id, thrower_steamid64)` so CS2 launches
     /// once per thrower, persists immutable per-event request JSONs, and inserts `capture_jobs` +
     /// `capture_queue_items` atomically inside one SQLite transaction.
     pub fn enqueue_capture_requests(
+        &self,
+        requests: &[CaptureRequest],
+        options: &BatchEnqueueOptions,
+    ) -> Result<Vec<CaptureJobRecord>, String> {
+        let mut verified = HashMap::new();
+        for req in requests {
+            validate_batch_capture_request(req)?;
+            if !req.demo_path.is_file() {
+                return Err(format!(
+                    "source demo is missing: {}",
+                    req.demo_path.display()
+                ));
+            }
+            let identity = match verified.entry(&req.demo_path) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(hash_source(&req.demo_path)?)
+                }
+            };
+            if identity.0 != req.demo_sha256 || identity.1 != req.demo_bytes {
+                return Err(format!("source demo changed for event {}", req.event_id));
+            }
+        }
+        self.enqueue_verified_requests(requests, options)
+    }
+
+    fn enqueue_verified_requests(
         &self,
         requests: &[CaptureRequest],
         options: &BatchEnqueueOptions,
@@ -594,8 +639,15 @@ impl CaptureQueueStore {
             resolve_runtime_pair_for_tier(&options.runtime_tier, options.demo_network_protocol)?;
 
         let mut grouped: BTreeMap<(i64, String), Vec<&CaptureRequest>> = BTreeMap::new();
+        let mut seen = std::collections::HashSet::new();
         for req in requests {
             validate_batch_capture_request(req)?;
+            if !seen.insert(req.event_id) {
+                return Err(format!(
+                    "duplicate capture request for event {}",
+                    req.event_id
+                ));
+            }
             grouped
                 .entry((req.match_id, req.player_steamid64.clone()))
                 .or_default()
@@ -615,6 +667,14 @@ impl CaptureQueueStore {
             .transaction()
             .map_err(|e| format!("cannot begin enqueue transaction: {e}"))?;
         let mut created_job_ids = Vec::with_capacity(grouped.len());
+        let mut job_dirs = Vec::with_capacity(grouped.len());
+        let has_players: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='players')",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
 
         for ((match_id, steamid), mut group_reqs) in grouped {
             group_reqs.sort_by_key(|r| (r.throw_tick, r.round, r.event_id));
@@ -685,14 +745,33 @@ impl CaptureQueueStore {
             .map_err(|e| format!("cannot insert capture_jobs row: {e}"))?;
 
             let job_id = tx.last_insert_rowid();
-            let job_root = options
-                .batch_root
-                .join(format!("job-{job_id}-m{match_id}-{steamid}"));
-            fs::create_dir_all(job_root.join("requests"))
+            // Never overwrite earlier captures when a database is moved or restored.
+            // TempDir removes only this transaction's new files on rollback.
+            let dir = tempfile::Builder::new()
+                .prefix(&format!("job-{job_id}-m{match_id}-{steamid}-"))
+                .tempdir_in(&options.batch_root)
+                .map_err(|e| format!("cannot create capture job directory: {e}"))?;
+            let job_root = dir.path();
+            fs::create_dir(job_root.join("requests"))
                 .map_err(|e| format!("cannot create {}: {e}", job_root.display()))?;
+            let name: Option<String> = if has_players {
+                tx.query_row(
+                    "SELECT name FROM players WHERE match_id=?1 AND steamid=?2",
+                    params![match_id, steamid],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?
+            } else {
+                None
+            };
             tx.execute(
-                "UPDATE capture_jobs SET job_root = ?2 WHERE id = ?1",
-                params![job_id, job_root.to_string_lossy().as_ref()],
+                "UPDATE capture_jobs SET job_root = ?2, thrower_name = ?3 WHERE id = ?1",
+                params![
+                    job_id,
+                    job_root.to_string_lossy().as_ref(),
+                    name.unwrap_or_default()
+                ],
             )
             .map_err(|e| format!("cannot update capture_jobs.job_root: {e}"))?;
 
@@ -703,8 +782,13 @@ impl CaptureQueueStore {
                     .join(format!("event-{}.json", req.event_id));
                 let req_bytes = serde_json::to_vec_pretty(req)
                     .map_err(|e| format!("cannot serialize capture request: {e}"))?;
-                fs::write(&req_path, req_bytes)
+                fs::write(&req_path, &req_bytes)
                     .map_err(|e| format!("cannot write {}: {e}", req_path.display()))?;
+                tx.execute(
+                    "INSERT INTO capture_radar_tasks(job_id,event_id,request_sha256,status,lineup_hold_ms)
+                     VALUES (?1,?2,?3,'queued',?4)",
+                    params![job_id,req.event_id,sha(&req_bytes),crate::edit_handoff::DEFAULT_LINEUP_HOLD_MS],
+                ).map_err(|e| format!("cannot queue radar for event {}: {e}", req.event_id))?;
 
                 let event_take_root = job_root
                     .join("takes")
@@ -748,10 +832,14 @@ impl CaptureQueueStore {
                 }
             }
             created_job_ids.push(job_id);
+            job_dirs.push(dir);
         }
 
         tx.commit()
             .map_err(|e| format!("cannot commit batch queue transaction: {e}"))?;
+        for dir in job_dirs {
+            let _ = dir.keep();
+        }
 
         let mut out = Vec::with_capacity(created_job_ids.len());
         for job_id in created_job_ids {
@@ -804,7 +892,38 @@ impl CaptureQueueStore {
             .map_err(|e| e.to_string())?
             .ok_or_else(|| format!("capture job {job_id} not found"))?;
         let items = load_job_items(&conn, job_id, false)?;
-        Ok(CaptureJobDetail { job, items })
+        let mut stmt = conn
+            .prepare(
+                "SELECT event_id,status,lineup_hold_ms,hold_tick,report,error
+             FROM capture_radar_tasks WHERE job_id=?1 ORDER BY event_id",
+            )
+            .map_err(|e| e.to_string())?;
+        let radar = stmt
+            .query_map([job_id], |row| {
+                let json: Option<String> = row.get(4)?;
+                let report = json
+                    .map(|s| serde_json::from_str(&s))
+                    .transpose()
+                    .map_err(|e| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            4,
+                            rusqlite::types::Type::Text,
+                            Box::new(e),
+                        )
+                    })?;
+                Ok(RadarTask {
+                    event_id: row.get(0)?,
+                    status: row.get(1)?,
+                    lineup_hold_ms: row.get(2)?,
+                    hold_tick: row.get(3)?,
+                    report,
+                    error: row.get(5)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(CaptureJobDetail { job, items, radar })
     }
 
     /// Returns unfinished items for `job_id` in strict 3-phase tick order:
@@ -813,6 +932,33 @@ impl CaptureQueueStore {
     pub fn pending_takes_for_job(&self, job_id: i64) -> Result<Vec<CaptureQueueItem>, String> {
         let conn = self.connect()?;
         load_job_items(&conn, job_id, true)
+    }
+
+    /// Return the immutable plan shared by the three captures and their radar.
+    /// Jobs from older releases have no digest and must be queued again for PiP.
+    pub fn radar_request(&self, job_id: i64, event_id: i64) -> Result<CaptureRequest, String> {
+        let conn = self.connect()?;
+        let (path, digest): (String, String) = conn
+            .query_row(
+                "SELECT i.request_json_path,r.request_sha256 FROM capture_radar_tasks r
+             JOIN capture_queue_items i USING(job_id,event_id)
+             WHERE r.job_id=?1 AND r.event_id=?2 AND i.camera_role='player_pov'",
+                params![job_id, event_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("no queued radar for capture job {job_id}, throw {event_id}"))?;
+        let bytes =
+            fs::read(&path).map_err(|e| format!("cannot read queued request {path}: {e}"))?;
+        if sha(&bytes) != digest {
+            return Err(format!(
+                "capture request changed for job {job_id}, throw {event_id}"
+            ));
+        }
+        let req: CaptureRequest = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        validate_batch_capture_request(&req)?;
+        Ok(req)
     }
 
     /// Atomically claims the oldest `queued` job for execution.
@@ -1224,6 +1370,21 @@ fn validate_batch_capture_request(req: &CaptureRequest) -> Result<(), String> {
             req.version
         ));
     }
+    if req.match_id <= 0
+        || req.event_id <= 0
+        || req.demo_bytes == 0
+        || req.demo_sha256.len() != 64
+        || !req.demo_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        || !(1.0..=1024.0).contains(&req.tick_rate)
+        || req.throw_tick < 0
+        || req.throw_tick >= req.detonate_tick
+        || req.detonate_tick > i64::from(i32::MAX)
+    {
+        return Err(format!(
+            "event {} has invalid demo identity or timing",
+            req.event_id
+        ));
+    }
     if req.takes.len() != 3
         || !(0..=128).contains(&req.observer_slot_candidate)
         || req.flight_samples.len() < 2
@@ -1246,7 +1407,10 @@ fn validate_batch_capture_request(req: &CaptureRequest) -> Result<(), String> {
             .iter()
             .find(|t| t.camera_role == role)
             .ok_or_else(|| format!("event {} missing required role {role}", req.event_id))?;
-        if take.start_tick < 96 || take.start_tick >= take.end_tick {
+        if take.start_tick < 96
+            || take.start_tick >= take.end_tick
+            || take.end_tick > i64::from(i32::MAX)
+        {
             return Err(format!(
                 "event {} has invalid {role} tick range {}..{}",
                 req.event_id, take.start_tick, take.end_tick
@@ -1690,6 +1854,7 @@ pub fn stage_batch_job_with_options(
 
     let mut requests_by_event = HashMap::new();
     let mut request_hashes = HashMap::new();
+    let conn = store.connect()?;
     for item in &pending {
         if !requests_by_event.contains_key(&item.event_id) {
             let bytes = fs::read(&item.request_json_path).map_err(|e| {
@@ -1698,8 +1863,31 @@ pub fn stage_batch_job_with_options(
                     item.request_json_path.display()
                 )
             })?;
+            let digest = sha(&bytes);
+            let expected: Option<String> = conn.query_row(
+                "SELECT request_sha256 FROM capture_radar_tasks WHERE job_id=?1 AND event_id=?2",
+                params![job_id, item.event_id], |row| row.get(0)
+            ).optional().map_err(|e| e.to_string())?;
+            if expected.is_some_and(|hash| hash != digest) {
+                return Err(format!(
+                    "capture request changed for job {job_id}, throw {}",
+                    item.event_id
+                ));
+            }
             let req: CaptureRequest = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-            request_hashes.insert(item.event_id, sha(&bytes));
+            validate_batch_capture_request(&req)?;
+            if req.event_id != item.event_id
+                || req.match_id != job.match_id
+                || req.demo_sha256 != job.demo_sha256
+                || req.demo_path != job.demo_path
+                || req.player_steamid64 != job.thrower_steamid64
+            {
+                return Err(format!(
+                    "capture request does not match job {job_id}, throw {}",
+                    item.event_id
+                ));
+            }
+            request_hashes.insert(item.event_id, digest);
             requests_by_event.insert(item.event_id, req);
         }
     }
@@ -1819,6 +2007,17 @@ pub fn batch_launch_spec_with_options(
         .takes
         .first()
         .ok_or("batch manifest contains zero takes")?;
+    let mut checked = std::collections::HashSet::new();
+    for take in &manifest.takes {
+        if checked.insert(&take.request_path)
+            && hash_source(&take.request_path)?.0 != take.request_sha256
+        {
+            return Err(format!(
+                "request for event {} changed after staging",
+                take.event_id
+            ));
+        }
+    }
     let tools = CaptureTools {
         cs2_exe: manifest.cs2_exe.clone(),
         hlae_exe: manifest.hlae_exe.clone(),
@@ -2001,6 +2200,30 @@ mod tests {
             effect_tail_secs: Some(1.75),
             spare_end_ticks: 8,
         }
+    }
+
+    #[test]
+    fn altered_or_duplicate_requests_never_create_partial_jobs() {
+        let dir = tempfile::tempdir().unwrap();
+        let demo = dir.path().join("source.dem");
+        fs::write(&demo, build_synthetic_cs2_demo_bytes(14_202, "de_inferno")).unwrap();
+        let (sha, bytes) = hash_source(&demo).unwrap();
+        let store = CaptureQueueStore::open(dir.path().join("demostrike.sqlite")).unwrap();
+        let request =
+            make_synthetic_request(&demo, &sha, bytes, 1, 2, "76561198000000001", 1, 2_000);
+        let options = BatchEnqueueOptions {
+            batch_root: dir.path().join("batch"),
+            runtime_tier: RuntimeTierSelection::CurrentLive,
+            demo_network_protocol: None,
+            keep_raw_on_crash: true,
+        };
+        let duplicate =
+            store.enqueue_capture_requests(&[request.clone(), request.clone()], &options);
+        assert!(duplicate.unwrap_err().contains("duplicate"));
+        fs::write(&demo, b"changed").unwrap();
+        let altered = store.enqueue_capture_requests(&[request], &options);
+        assert!(altered.unwrap_err().contains("source demo changed"));
+        assert!(!options.batch_root.exists());
     }
 
     #[test]

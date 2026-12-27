@@ -57,7 +57,7 @@ const api = {
   isLinux: !isMac && !isWindows,
   getAppInformation: () => ({
     name: 'DemoStrike',
-    version: '0.1.0',
+    version: '0.3.0',
     platform,
     arch: 'x64',
     osVersion: '',

@@ -1,24 +1,26 @@
 pub mod capture_provider;
 pub mod capture_queue;
 pub mod csdm;
+pub mod daily_cs_nades;
 pub mod edit_handoff;
 pub mod import;
 pub mod import_queue;
 pub mod library;
+mod radar;
 
 use library::{LibrarySnapshot, MatchDetail};
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_matches(path: String) -> Result<LibrarySnapshot, String> {
     library::list_matches(&path).map_err(|error| error.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_match_detail(path: String, match_id: i64) -> Result<MatchDetail, String> {
     library::get_match_detail(&path, match_id).map_err(|error| error.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_viewer_round(
     path: String,
     match_id: i64,
@@ -27,7 +29,7 @@ fn get_viewer_round(
     library::get_viewer_round(&path, match_id, round_number).map_err(|error| error.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_viewer_frames(
     path: String,
     match_id: i64,
@@ -39,7 +41,7 @@ fn get_viewer_frames(
         .map_err(|error| error.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_utility_finder(path: String, match_id: i64) -> Result<Vec<library::FinderThrow>, String> {
     library::get_utility_finder(&path, match_id).map_err(|error| error.to_string())
 }
@@ -51,6 +53,10 @@ pub fn run() {
         .setup(|app| {
             use tauri::Manager;
             let directory = app.path().app_data_dir()?;
+            // Finish migrations before either background worker touches a new library.
+            csdm::Store::new(directory.clone())
+                .database()
+                .map_err(std::io::Error::other)?;
             let queue = std::sync::Arc::new(
                 import_queue::ImportQueue::new(&directory).map_err(std::io::Error::other)?,
             );
@@ -58,7 +64,10 @@ pub fn run() {
             app.manage(queue);
             let capture_queue =
                 capture_queue::CaptureQueueState::new(&directory).map_err(std::io::Error::other)?;
-            let _ = capture_queue.recover_on_startup();
+            capture_queue
+                .recover_on_startup()
+                .map_err(std::io::Error::other)?;
+            capture_queue.start_radar_worker();
             app.manage(capture_queue);
             Ok(())
         })
@@ -92,6 +101,7 @@ pub fn run() {
             csdm::csdm_fetch_teams_table,
             csdm::csdm_fetch_team,
             csdm::csdm_resolve_source_match,
+            csdm::csdm_list_utility_events,
             csdm::csdm_list_match_utility_events,
             csdm::csdm_get_utility_event_detail,
             csdm::csdm_set_utility_favorite,
@@ -109,6 +119,10 @@ pub fn run() {
             csdm::csdm_choose_library,
             csdm::csdm_list_demo_files,
             csdm::csdm_choose_demo_folder,
+            daily_cs_nades::csdm_capture_preflight,
+            daily_cs_nades::csdm_locate_filmstrike,
+            daily_cs_nades::csdm_export_dcn_handoff,
+            radar::csdm_render_radar_pip,
             capture_queue::csdm_enqueue_capture_batch,
             capture_queue::csdm_list_capture_jobs,
             capture_queue::csdm_get_capture_job,

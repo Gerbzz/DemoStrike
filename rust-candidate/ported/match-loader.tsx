@@ -362,15 +362,21 @@ export function MatchLoader() {
 
   return <ResolvedMatchContext.Provider value={resolved}>
     <MatchContext.Provider value={detail}>
-      <div className="flex flex-wrap items-center justify-between gap-8 border-b border-gray-300 px-16 py-8">
-        <div>
-          <Link to="/matches" className="text-blue-600 underline">Matches</Link>
-          <span className="mx-8">/</span>
-          <span className="text-body-strong">{detail.summary.mapName}</span>
-          {headerScoreLabel && <span className="ml-8 text-body-strong">· {headerScoreLabel}</span>}
-          <span className="ml-8 text-gray-700">Recorded DemoStrike data</span>
+      <div className="flex flex-wrap items-center justify-between gap-8 border-b border-gray-300 bg-gray-100 px-16 py-8">
+        <div className="flex flex-wrap items-center gap-x-8 gap-y-4">
+          <Link to="/matches" className="text-orange-400 no-underline hover:underline">Matches</Link>
+          <span className="text-gray-500">/</span>
+          <span className="ds-mono text-body-strong text-gray-900">{detail.summary.mapName}</span>
+          {headerScoreLabel && <span className="ds-pill ds-mono">{headerScoreLabel}</span>}
+          <span className="text-caption text-gray-700">Recorded DemoStrike data</span>
         </div>
-        <span className="text-gray-700">{resolved.writable ? 'Managed library' : 'Read only'}</span>
+        <div className="flex flex-wrap items-center gap-8">
+          <Link to="grenades/finder" className="ds-btn-ghost text-caption no-underline">Grenade Finder</Link>
+          <Link to="/videos" className="ds-btn-ghost text-caption no-underline">Capture Queue</Link>
+          <span className={resolved.writable ? 'ds-pill ds-pill-ok' : 'ds-pill'}>
+            {resolved.writable ? 'Managed library' : 'Read only'}
+          </span>
+        </div>
       </div>
       {detail.summary.parserCapability === 'test-synthetic-combat-v1' && <p role="note" className="border-b border-gray-300 bg-gray-100 px-16 py-8 text-gray-700">
         Synthetic CI fixture: combat facts bypassed the CS2 demo decoder. These rows test import and display only.

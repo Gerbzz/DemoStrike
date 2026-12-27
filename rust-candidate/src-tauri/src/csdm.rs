@@ -3,15 +3,16 @@
 //! Unported online/mutating protocol requests fail explicitly with a
 //! structured "Not available yet" error while preserving existing contracts.
 
+use demostrike::capture_queue::{BatchEnqueueOptions, CaptureQueueStore};
 use demostrike::db::queries;
 use demostrike::domain::{
-    Collection, EventFilter, RenderJob, RenderSettings, Tag as UtilityTag, UtilityEventDetail,
+    Collection, EventFilter, RenderSettings, Tag as UtilityTag, UtilityEventDetail,
     UtilityEventSummary,
 };
 use demostrike::replay2d::maps::{MapCalibration, RADAR_SIZE, all_calibrated_maps};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -329,6 +330,9 @@ pub struct CsdmRound {
     pub start_frame: i64,
     pub freezetime_end_tick: i64,
     pub freezetime_end_frame: i64,
+    // The ported renderer and upstream CSDM spell "freeze time" differently.
+    pub freeze_time_end_tick: i64,
+    pub freeze_time_end_frame: i64,
     pub end_tick: i64,
     pub end_frame: i64,
     pub end_officially_tick: i64,
@@ -350,6 +354,7 @@ pub struct CsdmRound {
     pub winner_team_name: String,
     pub winner_side: i64,
     pub tag_ids: Vec<String>,
+    pub tags_ids: Vec<String>,
     pub comment: String,
     pub economy_available: bool,
 }
@@ -357,6 +362,10 @@ pub struct CsdmRound {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CsdmMatchPlayer {
+    pub id: String,
+    pub match_checksum: String,
+    pub index: usize,
+    pub utility_damage_per_round: f64,
     pub steam_id: String,
     pub name: String,
     pub kill_count: i64,
@@ -601,6 +610,8 @@ pub struct CsdmPlayerEconomy {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CsdmTeamEconomyStats {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_checksum: Option<String>,
     pub team_name: String,
     pub pistol_count: i64,
     pub pistol_won_count: i64,
@@ -740,6 +751,8 @@ pub struct CsdmGrenadeEventPoint {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CsdmMatch {
+    pub framerate: f64,
+    pub game_mode_str: String,
     pub match_id: i64,
     pub parser_capability: String,
     pub shots_recorded: bool,
@@ -946,17 +959,12 @@ pub struct CsdmPlayerTable {
     pub tag_ids: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FetchPlayerStatsPayload {
     pub steam_id: String,
-    pub start_date: Option<String>,
-    pub end_date: Option<String>,
-    pub demo_sources: Vec<String>,
-    pub games: Vec<String>,
-    pub demo_types: Vec<String>,
-    pub tag_ids: Vec<String>,
-    pub max_rounds: Vec<i64>,
+    #[serde(flatten)]
+    pub filters: FetchMatchesTablePayload,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1118,17 +1126,12 @@ pub struct CsdmTeamTable {
     pub hltv_rating2: f64,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TeamFiltersPayload {
     pub name: String,
-    pub start_date: Option<String>,
-    pub end_date: Option<String>,
-    pub demo_sources: Vec<String>,
-    pub games: Vec<String>,
-    pub demo_types: Vec<String>,
-    pub tag_ids: Vec<String>,
-    pub max_rounds: Vec<i64>,
+    #[serde(flatten)]
+    pub filters: FetchMatchesTablePayload,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1205,7 +1208,6 @@ pub struct CsdmTeamProfile {
 pub struct UtilityInspectorPayload {
     #[serde(flatten)]
     pub detail: UtilityEventDetail,
-    pub enemies_flashed_facing: Option<i64>,
     pub throw_callout_name: Option<String>,
     pub landing_callout_name: Option<String>,
     pub collection_ids: Vec<i64>,
@@ -1215,11 +1217,26 @@ pub struct UtilityInspectorPayload {
 #[serde(rename_all = "camelCase")]
 pub struct QueuedCaptureJobReceipt {
     pub job_id: i64,
+    pub job_ids: Vec<i64>,
     pub event_ids: Vec<i64>,
     pub requested_event_ids: Vec<i64>,
     pub status: String,
     pub output_dir: String,
     pub writable_library: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UtilityCaptureJob {
+    pub id: i64,
+    pub status: String,
+    pub progress: f64,
+    pub event_ids: Vec<i64>,
+    pub output_dir: String,
+    pub error: Option<String>,
+    pub created_at: String,
+    pub legacy_render_job_id: Option<i64>,
+    pub settings: Option<RenderSettings>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1437,9 +1454,46 @@ struct RawMatchRow {
     team_b_id: Option<String>,
     team_a_score: Option<i64>,
     team_b_score: Option<i64>,
+    game_mode: Option<String>,
+    is_ranked: Option<bool>,
+    max_rounds: Option<i64>,
 }
 
 impl RawMatchRow {
+    fn source(&self) -> &str {
+        self.source_platform
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("unknown")
+    }
+
+    fn matches_filter(&self, filter: &FetchMatchesTablePayload) -> bool {
+        let accepts = |values: &[String], actual: Option<&str>| {
+            values.is_empty()
+                || actual.is_some_and(|a| values.iter().any(|v| v.eq_ignore_ascii_case(a)))
+        };
+        // A missing observation cannot satisfy an explicit filter. In particular
+        // the managed library has utility tags, not CSDM match tags.
+        date_matches_range(
+            &self.effective_date(),
+            filter.start_date.as_deref(),
+            filter.end_date.as_deref(),
+        ) && accepts(&filter.games, Some("CS2"))
+            && accepts(&filter.demo_sources, Some(self.source()))
+            && accepts(&filter.demo_types, self.game_type.as_deref())
+            && accepts(&filter.game_modes, self.game_mode.as_deref())
+            && (filter.max_rounds.is_empty()
+                || self
+                    .max_rounds
+                    .is_some_and(|n| filter.max_rounds.contains(&n)))
+            && filter.tag_ids.is_empty()
+            && match filter.ranking.as_deref() {
+                Some("ranked") => self.is_ranked == Some(true),
+                Some("unranked") => self.is_ranked == Some(false),
+                _ => true,
+            }
+    }
+
     fn checksum(&self) -> String {
         canonical_checksum(
             self.id,
@@ -1517,7 +1571,7 @@ fn load_match_rows(conn: &Connection) -> Result<Vec<RawMatchRow>, String> {
                 {},
                 {},
                 {},
-                {}
+                {}, {}, {}, {}
          FROM matches m {team_join}
          ORDER BY m.imported_at DESC, m.id DESC",
         opt_col(&cols, "m", "file_path"),
@@ -1535,6 +1589,17 @@ fn load_match_rows(conn: &Connection) -> Result<Vec<RawMatchRow>, String> {
         opt_col(&cols, "m", "team_b_id"),
         opt_col(&cols, "m", "team_a_score"),
         opt_col(&cols, "m", "team_b_score"),
+        opt_col(
+            &cols,
+            "m",
+            if cols.contains("game_mode_str") {
+                "game_mode_str"
+            } else {
+                "game_mode"
+            }
+        ),
+        opt_col(&cols, "m", "is_ranked"),
+        opt_col(&cols, "m", "max_rounds"),
     );
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
@@ -1561,6 +1626,9 @@ fn load_match_rows(conn: &Connection) -> Result<Vec<RawMatchRow>, String> {
                 team_b_id: r.get(18)?,
                 team_a_score: r.get(19)?,
                 team_b_score: r.get(20)?,
+                game_mode: r.get(21)?,
+                is_ranked: r.get(22)?,
+                max_rounds: r.get(23)?,
             })
         })
         .map_err(|e| e.to_string())?
@@ -1601,7 +1669,7 @@ fn date_matches_range(date: &str, start_date: Option<&str>, end_date: Option<&st
         }
     }
     if let Some(e) = end_date.map(str::trim).filter(|s| !s.is_empty()) {
-        let prefix = &date[..date.len().min(e.len())];
+        let prefix = date.get(..e.len()).unwrap_or(date);
         if prefix > e {
             return false;
         }
@@ -1678,7 +1746,7 @@ impl Store {
 
     /// Opens either an external read-only SQLite library (leaving its bytes
     /// untouched) or DemoStrike's managed unified WAL `demostrike.sqlite`.
-    fn open_for_read(
+    pub(crate) fn open_for_read(
         &self,
         library_path: Option<&str>,
     ) -> Result<(Connection, PathBuf, bool), String> {
@@ -1700,7 +1768,10 @@ impl Store {
         Ok((conn, self.canonical_db_path(), true))
     }
 
-    fn open_for_write(&self, library_path: Option<&str>) -> Result<(Connection, PathBuf), String> {
+    pub(crate) fn open_for_write(
+        &self,
+        library_path: Option<&str>,
+    ) -> Result<(Connection, PathBuf), String> {
         if let Some(raw) = library_path.map(str::trim).filter(|s| !s.is_empty()) {
             let candidate = PathBuf::from(raw);
             if !self.is_managed_path(&candidate) {
@@ -1852,15 +1923,15 @@ impl Store {
     ) -> Result<Vec<CsdmMatchTable>, String> {
         let (connection, _, _) = self.open_for_read(library_path)?;
         let filter = filter.unwrap_or_default();
-        self.build_matches_table(&connection, &filter)
+        self.build_matches_table(&connection, &filter, &load_match_rows(&connection)?)
     }
 
     fn build_matches_table(
         &self,
         conn: &Connection,
         filter: &FetchMatchesTablePayload,
+        rows: &[RawMatchRow],
     ) -> Result<Vec<CsdmMatchTable>, String> {
-        let rows = load_match_rows(conn)?;
         if rows.is_empty() {
             return Ok(Vec::new());
         }
@@ -1871,20 +1942,13 @@ impl Store {
 
         let mut out = Vec::new();
         for row in rows {
+            if !row.matches_filter(filter) {
+                continue;
+            }
             let date = row.effective_date();
-            if !date_matches_range(
-                &date,
-                filter.start_date.as_deref(),
-                filter.end_date.as_deref(),
-            ) {
-                continue;
-            }
-            if !filter.games.is_empty() && !filter.games.iter().any(|g| g == "CS2") {
-                continue;
-            }
 
             let (team_a_name, team_b_name, team_a_score, team_b_score) =
-                resolve_match_teams_and_scores(conn, &row)?;
+                resolve_match_teams_and_scores(conn, row)?;
 
             let players = if has_players {
                 let pcols = table_columns(conn, "players")?;
@@ -1997,11 +2061,7 @@ impl Store {
             };
 
             let tickrate = row.safe_tickrate();
-            let source = row
-                .source_platform
-                .clone()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| "valve".into());
+            let source = row.source().to_owned();
             let demo_type = row
                 .game_type
                 .clone()
@@ -2027,8 +2087,8 @@ impl Store {
                 frame_rate: tickrate,
                 server_name: String::new(),
                 analyze_date: row.imported_at.clone(),
-                game_mode: "5v5".into(),
-                is_ranked: false,
+                game_mode: row.game_mode.clone().unwrap_or_default(),
+                is_ranked: row.is_ranked.unwrap_or_default(),
                 comment: String::new(),
                 tag_ids: Vec::new(),
                 share_code: String::new(),
@@ -2423,6 +2483,7 @@ impl Store {
         }
 
         let mut steam_ids: BTreeMap<String, (String, Option<String>, String)> = BTreeMap::new();
+        let mut played = HashMap::<String, Vec<RawMatchRow>>::new();
         let player_cols = table_columns(&conn, "players")?;
         let avatar_expr = opt_col(&player_cols, "players", "avatar_url");
         let mut p_stmt = conn
@@ -2443,6 +2504,7 @@ impl Store {
                 .map_err(|e| e.to_string())?;
             for row in rows {
                 let (sid, name, avatar) = row.map_err(|e| e.to_string())?;
+                played.entry(sid.clone()).or_default().push(m.clone());
                 steam_ids
                     .entry(sid)
                     .and_modify(|entry| {
@@ -2465,8 +2527,8 @@ impl Store {
                 &steam_id,
                 Some(&latest_name),
                 avatar,
-                &last_match_date,
-                &matches,
+                false,
+                &played.remove(&steam_id).unwrap_or_default(),
             )?;
             table.push(CsdmPlayerTable {
                 steam_id: profile.steam_id,
@@ -2524,20 +2586,20 @@ impl Store {
         }
         let player_cols = table_columns(&conn, "players")?;
         let avatar_expr = opt_col(&player_cols, "p", "avatar_url");
-        let meta: Option<(String, Option<String>, String)> = conn
+        let meta: Option<(String, Option<String>)> = conn
             .query_row(
                 &format!(
-                    "SELECT p.name, {avatar_expr}, m.imported_at
+                    "SELECT p.name, {avatar_expr}
                      FROM players p JOIN matches m ON m.id = p.match_id
                      WHERE p.steamid = ?1
                      ORDER BY m.imported_at DESC, m.id DESC LIMIT 1"
                 ),
                 [&payload.steam_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
             .map_err(|e| e.to_string())?;
-        let Some((name, avatar, last_date)) = meta else {
+        let Some((name, avatar)) = meta else {
             return Err(format!(
                 "Player '{}' not found (ErrorCode 406).",
                 payload.steam_id
@@ -2546,20 +2608,14 @@ impl Store {
 
         let matches = load_match_rows(&conn)?
             .into_iter()
-            .filter(|m| {
-                date_matches_range(
-                    &m.effective_date(),
-                    payload.start_date.as_deref(),
-                    payload.end_date.as_deref(),
-                )
-            })
+            .filter(|m| m.matches_filter(&payload.filters))
             .collect::<Vec<_>>();
         self.compute_player_profile(
             &conn,
             &payload.steam_id,
             Some(&name),
             avatar,
-            &last_date,
+            true,
             &matches,
         )
     }
@@ -2570,7 +2626,7 @@ impl Store {
         steam_id: &str,
         fallback_name: Option<&str>,
         avatar: Option<String>,
-        _last_date: &str,
+        include_match_table: bool,
         candidate_matches: &[RawMatchRow],
     ) -> Result<CsdmPlayerProfile, String> {
         let mut played_matches: Vec<(RawMatchRow, CsdmMatch)> = Vec::new();
@@ -2911,13 +2967,18 @@ impl Store {
             0.0
         };
 
-        let match_tables = self.build_matches_table(
-            conn,
-            &FetchMatchesTablePayload {
-                steam_id: Some(steam_id.to_owned()),
-                ..Default::default()
-            },
-        )?;
+        let match_tables = if include_match_table {
+            self.build_matches_table(
+                conn,
+                &FetchMatchesTablePayload {
+                    steam_id: Some(steam_id.to_owned()),
+                    ..Default::default()
+                },
+                candidate_matches,
+            )?
+        } else {
+            Vec::new()
+        };
 
         Ok(CsdmPlayerProfile {
             steam_id: steam_id.to_owned(),
@@ -3018,58 +3079,50 @@ impl Store {
                 )
             })
             .collect::<Vec<_>>();
-        let mut team_names: BTreeMap<String, String> = BTreeMap::new();
+        // Build profiles from the team's own matches. Scanning every match for
+        // every team multiplies full match decoding by the size of the library.
+        let mut team_names = BTreeMap::<String, (String, Vec<RawMatchRow>)>::new();
         for m in &matches {
             let (ta, tb, _, _) = resolve_match_teams_and_scores(&conn, m)?;
-            for t in [ta, tb] {
+            let same_team = ta.eq_ignore_ascii_case(&tb);
+            for t in std::iter::once(ta).chain((!same_team).then_some(tb)) {
                 if !t.is_empty() && t != "CT" && t != "T" {
                     team_names
                         .entry(t.to_lowercase())
-                        .or_insert_with(|| t.clone());
+                        .or_insert_with(|| (t, Vec::new()))
+                        .1
+                        .push(m.clone());
                 }
-            }
-        }
-        if table_exists(&conn, "teams")? {
-            let mut stmt = conn
-                .prepare("SELECT display_name FROM teams ORDER BY display_name")
-                .map_err(|e| e.to_string())?;
-            let rows = stmt
-                .query_map([], |r| r.get::<_, String>(0))
-                .map_err(|e| e.to_string())?;
-            for row in rows {
-                let display = row.map_err(|e| e.to_string())?;
-                team_names.entry(display.to_lowercase()).or_insert(display);
             }
         }
 
         let mut out = Vec::new();
-        for (_, team_name) in team_names {
-            if let Ok(profile) = self.compute_team_profile(&conn, &team_name, &matches) {
-                if profile.match_count > 0 {
-                    let last_date = profile
-                        .matches
-                        .first()
-                        .map(|m| m.date.clone())
-                        .unwrap_or_default();
-                    out.push(CsdmTeamTable {
-                        name: profile.name,
-                        match_count: profile.match_count,
-                        kill_count: profile.kill_count,
-                        assist_count: profile.assist_count,
-                        death_count: profile.death_count,
-                        headshot_count: profile.headshot_count,
-                        headshot_percentage: profile.headshot_percentage,
-                        average_damage_per_round: profile.average_damage_per_round,
-                        kill_death_ratio: profile.kill_death_ratio,
-                        kast: profile.kast,
-                        three_kill_count: profile.three_kill_count,
-                        four_kill_count: profile.four_kill_count,
-                        five_kill_count: profile.five_kill_count,
-                        last_match_date: last_date,
-                        hltv_rating: profile.hltv_rating,
-                        hltv_rating2: profile.hltv_rating2,
-                    });
-                }
+        for (team_name, played) in team_names.into_values() {
+            let profile = self.compute_team_profile(&conn, &team_name, &played)?;
+            if profile.match_count > 0 {
+                let last_date = profile
+                    .matches
+                    .first()
+                    .map(|m| m.date.clone())
+                    .unwrap_or_default();
+                out.push(CsdmTeamTable {
+                    name: profile.name,
+                    match_count: profile.match_count,
+                    kill_count: profile.kill_count,
+                    assist_count: profile.assist_count,
+                    death_count: profile.death_count,
+                    headshot_count: profile.headshot_count,
+                    headshot_percentage: profile.headshot_percentage,
+                    average_damage_per_round: profile.average_damage_per_round,
+                    kill_death_ratio: profile.kill_death_ratio,
+                    kast: profile.kast,
+                    three_kill_count: profile.three_kill_count,
+                    four_kill_count: profile.four_kill_count,
+                    five_kill_count: profile.five_kill_count,
+                    last_match_date: last_date,
+                    hltv_rating: profile.hltv_rating,
+                    hltv_rating2: profile.hltv_rating2,
+                });
             }
         }
         out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
@@ -3087,13 +3140,7 @@ impl Store {
         let (conn, _, _) = self.open_for_read(library_path)?;
         let matches = load_match_rows(&conn)?
             .into_iter()
-            .filter(|m| {
-                date_matches_range(
-                    &m.effective_date(),
-                    payload.start_date.as_deref(),
-                    payload.end_date.as_deref(),
-                )
-            })
+            .filter(|m| m.matches_filter(&payload.filters))
             .collect::<Vec<_>>();
         self.compute_team_profile(&conn, &payload.name, &matches)
     }
@@ -3111,6 +3158,10 @@ impl Store {
         let mut canonical_name = target.to_owned();
         let mut matched: Vec<CsdmMatch> = Vec::new();
         for m in candidate_matches {
+            let (a, b, _, _) = resolve_match_teams_and_scores(conn, m)?;
+            if !a.eq_ignore_ascii_case(target) && !b.eq_ignore_ascii_case(target) {
+                continue;
+            }
             let full = build_full_csdm_match(conn, m)?;
             if full.team_a.name.eq_ignore_ascii_case(target) {
                 canonical_name = full.team_a.name.clone();
@@ -3350,6 +3401,7 @@ impl Store {
                 team_name: Some(canonical_name.clone()),
                 ..Default::default()
             },
+            candidate_matches,
         )?;
 
         Ok(CsdmTeamProfile {
@@ -3515,7 +3567,10 @@ impl Store {
                 serde_json::to_value(self.fetch_team(parsed, library_path)?)
                     .map_err(|e| e.to_string())
             }
-            "fetch-player-sprays" => Ok(json!([])),
+            "fetch-player-sprays" => Err(
+                "Spray analysis requires weapon recoil samples that this library does not record."
+                    .into(),
+            ),
             _ => Err(format!(
                 "Not available yet: CS Demo Manager request '{name}' has not been ported to the Rust backend."
             )),
@@ -3548,6 +3603,20 @@ impl Store {
         })
     }
 
+    pub fn utility_events(
+        &self,
+        filter: &EventFilter,
+        library_path: Option<&str>,
+    ) -> Result<Vec<UtilityEventSummary>, String> {
+        let (conn, _, _) = self.open_for_read(library_path)?;
+        if !view_or_table_exists(&conn, "utility_events_supported")?
+            || !table_columns(&conn, "utility_events")?.contains("thrower_steamid")
+        {
+            return Ok(Vec::new());
+        }
+        queries::query_events(&conn, filter).map_err(|e| e.to_string())
+    }
+
     pub fn utility_inspector_detail(
         &self,
         event_id: i64,
@@ -3555,29 +3624,6 @@ impl Store {
     ) -> Result<UtilityInspectorPayload, String> {
         let (conn, _, _) = self.open_for_read(library_path)?;
         let detail = queries::get_event_detail(&conn, event_id).map_err(|e| e.to_string())?;
-        let evt_cols = table_columns(&conn, "utility_events")?;
-        let view_cols = table_columns(&conn, "utility_events_supported")?;
-        let enemies_flashed_facing: Option<i64> = if view_cols.contains("enemies_flashed_facing") {
-            conn.query_row(
-                "SELECT enemies_flashed_facing FROM utility_events_supported WHERE id = ?1",
-                [event_id],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?
-            .flatten()
-        } else if evt_cols.contains("enemies_flashed_facing") {
-            conn.query_row(
-                "SELECT enemies_flashed_facing FROM utility_events WHERE id = ?1",
-                [event_id],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?
-            .flatten()
-        } else {
-            None
-        };
 
         let lookup_callout = |cid: Option<&str>| -> Result<Option<String>, String> {
             let Some(id) = cid else {
@@ -3614,7 +3660,6 @@ impl Store {
 
         Ok(UtilityInspectorPayload {
             detail,
-            enemies_flashed_facing,
             throw_callout_name,
             landing_callout_name,
             collection_ids,
@@ -3629,7 +3674,7 @@ impl Store {
         output_dir: Option<String>,
         library_path: Option<&str>,
     ) -> Result<QueuedCaptureJobReceipt, String> {
-        let (mut conn, _) = self.open_for_write(library_path)?;
+        let (conn, db) = self.open_for_write(library_path)?;
         if event_ids.is_empty() {
             return Err("Select at least one grenade throw to queue for capture.".into());
         }
@@ -3638,29 +3683,100 @@ impl Store {
             queries::expand_utility_set_event_ids(&conn, &event_ids, window_secs)
                 .map_err(|e| e.to_string())?
         } else {
-            event_ids.clone()
+            let mut seen = HashSet::new();
+            event_ids
+                .iter()
+                .copied()
+                .filter(|id| seen.insert(*id))
+                .collect()
         };
-
-        let settings = RenderSettings {
-            group_utility_sets,
-            utility_set_window: window_secs,
-            ..RenderSettings::default()
-        };
+        drop(conn);
         let resolved_output = output_dir
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| self.root.join("captures").to_string_lossy().into_owned());
 
-        let job_id = queries::create_render_job(&mut conn, &final_ids, &settings, &resolved_output)
-            .map_err(|e| e.to_string())?;
+        let jobs = CaptureQueueStore::open(&db)?.enqueue_event_ids(
+            &db,
+            &final_ids,
+            Default::default(),
+            &BatchEnqueueOptions {
+                batch_root: PathBuf::from(&resolved_output),
+                runtime_tier: Default::default(),
+                demo_network_protocol: None,
+                keep_raw_on_crash: true,
+            },
+        )?;
+        let job_id = jobs.first().ok_or("No capture jobs were created.")?.id;
 
         Ok(QueuedCaptureJobReceipt {
             job_id,
+            job_ids: jobs.iter().map(|job| job.id).collect(),
             event_ids: final_ids,
             requested_event_ids: event_ids,
             status: "queued".into(),
             output_dir: resolved_output,
             writable_library: true,
         })
+    }
+
+    pub fn utility_capture_jobs(
+        &self,
+        library_path: Option<&str>,
+    ) -> Result<Vec<UtilityCaptureJob>, String> {
+        let (conn, _, _) = self.open_for_read(library_path)?;
+        let mut jobs = Vec::new();
+        if table_exists(&conn, "capture_jobs")? && table_exists(&conn, "capture_queue_items")? {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT j.id,j.status,j.job_root,j.last_error,j.created_at,
+                    AVG(CASE WHEN i.status IN ('captured','qc_passed') THEN 1.0 ELSE 0.0 END),
+                    json_group_array(DISTINCT i.event_id)
+                 FROM capture_jobs j JOIN capture_queue_items i ON i.job_id=j.id
+                 GROUP BY j.id ORDER BY j.id DESC LIMIT 100",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| {
+                    let ids: String = r.get(6)?;
+                    let event_ids = serde_json::from_str(&ids).map_err(|e| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            6,
+                            rusqlite::types::Type::Text,
+                            Box::new(e),
+                        )
+                    })?;
+                    Ok(UtilityCaptureJob {
+                        id: r.get(0)?,
+                        status: r.get(1)?,
+                        output_dir: r.get(2)?,
+                        error: r.get(3)?,
+                        created_at: r.get(4)?,
+                        progress: r.get(5)?,
+                        event_ids,
+                        legacy_render_job_id: None,
+                        settings: None,
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+            jobs = rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
+        }
+        // Preserve pre-batch history without mapping its IDs to unrelated live jobs.
+        if table_exists(&conn, "render_jobs")? {
+            for job in queries::list_render_jobs(&conn).map_err(|e| e.to_string())? {
+                jobs.push(UtilityCaptureJob {
+                    id: job.id.saturating_neg(),
+                    legacy_render_job_id: Some(job.id),
+                    status: job.status,
+                    progress: job.progress,
+                    event_ids: job.event_ids,
+                    output_dir: job.output_dir,
+                    error: job.error,
+                    created_at: job.created_at,
+                    settings: Some(job.settings),
+                });
+            }
+        }
+        Ok(jobs)
     }
 }
 
@@ -4528,10 +4644,12 @@ fn build_full_csdm_match(conn: &Connection, row: &RawMatchRow) -> Result<CsdmMat
     let mut rounds = Vec::new();
     let mut economy_recorded = false;
     let mut eco_a = CsdmTeamEconomyStats {
+        match_checksum: Some(checksum.clone()),
         team_name: team_a_name.clone(),
         ..Default::default()
     };
     let mut eco_b = CsdmTeamEconomyStats {
+        match_checksum: Some(checksum.clone()),
         team_name: team_b_name.clone(),
         ..Default::default()
     };
@@ -4688,6 +4806,8 @@ fn build_full_csdm_match(conn: &Connection, row: &RawMatchRow) -> Result<CsdmMat
                 start_frame: st,
                 freezetime_end_tick: ft,
                 freezetime_end_frame: ft,
+                freeze_time_end_tick: ft,
+                freeze_time_end_frame: ft,
                 end_tick: et,
                 end_frame: et,
                 end_officially_tick: et,
@@ -4709,6 +4829,7 @@ fn build_full_csdm_match(conn: &Connection, row: &RawMatchRow) -> Result<CsdmMat
                 winner_team_name,
                 winner_side,
                 tag_ids: Vec::new(),
+                tags_ids: Vec::new(),
                 comment: String::new(),
                 economy_available: round_has_eco,
             });
@@ -5418,6 +5539,10 @@ fn build_full_csdm_match(conn: &Connection, row: &RawMatchRow) -> Result<CsdmMat
             .map(round1);
 
         match_players.push(CsdmMatchPlayer {
+            id: format!("{checksum}-{sid}"),
+            match_checksum: checksum.clone(),
+            index: match_players.len(),
+            utility_damage_per_round: round1(p_udmg as f64 / n_rounds as f64),
             steam_id: sid.clone(),
             name: pname,
             kill_count: p_kills,
@@ -5526,11 +5651,7 @@ fn build_full_csdm_match(conn: &Connection, row: &RawMatchRow) -> Result<CsdmMat
         score_second_half: second_half_b,
     };
 
-    let source = row
-        .source_platform
-        .clone()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "valve".into());
+    let source = row.source().to_owned();
     let demo_type = row
         .game_type
         .clone()
@@ -5538,6 +5659,8 @@ fn build_full_csdm_match(conn: &Connection, row: &RawMatchRow) -> Result<CsdmMat
         .unwrap_or_else(|| "GOTV".into());
 
     Ok(CsdmMatch {
+        framerate: tickrate,
+        game_mode_str: row.game_mode.clone().unwrap_or_default(),
         match_id: row.id,
         parser_capability: row.parser_capability.clone(),
         shots_recorded,
@@ -5556,8 +5679,8 @@ fn build_full_csdm_match(conn: &Connection, row: &RawMatchRow) -> Result<CsdmMat
         tickrate,
         frame_rate: tickrate,
         duration: row.duration_seconds(),
-        game_mode: "5v5".into(),
-        is_ranked: false,
+        game_mode: row.game_mode.clone().unwrap_or_default(),
+        is_ranked: row.is_ranked.unwrap_or_default(),
         map_name: row.map_name.clone(),
         kill_count: total_kills.max(kills.len() as i64),
         death_count: total_deaths.max(kills.len() as i64),
@@ -5583,7 +5706,7 @@ fn build_full_csdm_match(conn: &Connection, row: &RawMatchRow) -> Result<CsdmMat
         team_b,
         winner_name,
         winner_side,
-        max_rounds: 24,
+        max_rounds: row.max_rounds.unwrap_or_default(),
         date: row.effective_date(),
         comment: String::new(),
         analyze_date: row.imported_at.clone(),
@@ -6013,7 +6136,7 @@ fn compute_player_utility_rollups(
 // Tauri Command Entrypoints
 // ---------------------------------------------------------------------------
 
-fn app_store(app: &tauri::AppHandle) -> Result<Store, String> {
+pub(crate) fn app_store(app: &tauri::AppHandle) -> Result<Store, String> {
     let root = app
         .path()
         .app_data_dir()
@@ -6120,7 +6243,7 @@ pub fn csdm_save_settings(app: tauri::AppHandle, settings: Value) -> Result<(), 
     app_store(&app)?.save_settings(&settings)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn csdm_request(
     app: tauri::AppHandle,
     name: String,
@@ -6128,12 +6251,16 @@ pub fn csdm_request(
     library_path: Option<String>,
 ) -> Result<Value, String> {
     let store = app_store(&app)?;
-    let settings = store.settings(Value::Null)?;
+    let settings = if name == "init-application" {
+        store.settings(Value::Null)?
+    } else {
+        Value::Null
+    };
     store.request_with_library(&name, payload, settings, library_path.as_deref())
 }
 
 // 10 Typed Tauri Commands for Wave 4C CSDM parity
-#[tauri::command]
+#[tauri::command(async)]
 pub fn csdm_init_application(
     app: tauri::AppHandle,
     library_path: Option<String>,
@@ -6143,7 +6270,7 @@ pub fn csdm_init_application(
     store.init_application(settings, library_path.as_deref())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn csdm_fetch_matches_table(
     app: tauri::AppHandle,
     payload: Option<FetchMatchesTablePayload>,
@@ -6152,7 +6279,7 @@ pub fn csdm_fetch_matches_table(
     app_store(&app)?.fetch_matches_table(payload, library_path.as_deref())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn csdm_fetch_match_by_checksum(
     app: tauri::AppHandle,
     checksum: String,
@@ -6161,7 +6288,7 @@ pub fn csdm_fetch_match_by_checksum(
     app_store(&app)?.fetch_match_by_checksum(&checksum, library_path.as_deref())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn csdm_fetch_2d_viewer_data(
     app: tauri::AppHandle,
     payload: Fetch2dViewerDataPayload,
@@ -6170,7 +6297,7 @@ pub fn csdm_fetch_2d_viewer_data(
     app_store(&app)?.fetch_2d_viewer_data(payload, library_path.as_deref())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn csdm_fetch_match_heatmap_points(
     app: tauri::AppHandle,
     payload: MatchHeatmapFilter,
@@ -6179,7 +6306,7 @@ pub fn csdm_fetch_match_heatmap_points(
     app_store(&app)?.fetch_match_heatmap_points(payload, library_path.as_deref())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn csdm_fetch_player_heatmap_points(
     app: tauri::AppHandle,
     payload: PlayerHeatmapFilter,
@@ -6188,7 +6315,7 @@ pub fn csdm_fetch_player_heatmap_points(
     app_store(&app)?.fetch_player_heatmap_points(payload, library_path.as_deref())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn csdm_fetch_team_heatmap_points(
     app: tauri::AppHandle,
     payload: TeamHeatmapFilter,
@@ -6197,7 +6324,7 @@ pub fn csdm_fetch_team_heatmap_points(
     app_store(&app)?.fetch_team_heatmap_points(payload, library_path.as_deref())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn csdm_fetch_match_grenades_throw(
     app: tauri::AppHandle,
     checksum: String,
@@ -6206,7 +6333,7 @@ pub fn csdm_fetch_match_grenades_throw(
     app_store(&app)?.fetch_match_grenades_throw(&checksum, library_path.as_deref())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn csdm_fetch_players_table(
     app: tauri::AppHandle,
     payload: Option<PlayersTableFilter>,
@@ -6215,7 +6342,7 @@ pub fn csdm_fetch_players_table(
     app_store(&app)?.fetch_players_table(payload, library_path.as_deref())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn csdm_fetch_player_stats(
     app: tauri::AppHandle,
     payload: FetchPlayerStatsPayload,
@@ -6224,7 +6351,7 @@ pub fn csdm_fetch_player_stats(
     app_store(&app)?.fetch_player_stats(payload, library_path.as_deref())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn csdm_fetch_teams_table(
     app: tauri::AppHandle,
     payload: Option<TeamsTableFilter>,
@@ -6233,7 +6360,7 @@ pub fn csdm_fetch_teams_table(
     app_store(&app)?.fetch_teams_table(payload, library_path.as_deref())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn csdm_fetch_team(
     app: tauri::AppHandle,
     payload: TeamFiltersPayload,
@@ -6243,7 +6370,7 @@ pub fn csdm_fetch_team(
 }
 
 // Match loader + CsThrowBack utility analysis & Queue-for-Capture commands
-#[tauri::command]
+#[tauri::command(async)]
 pub fn csdm_resolve_source_match(
     app: tauri::AppHandle,
     checksum: String,
@@ -6252,7 +6379,16 @@ pub fn csdm_resolve_source_match(
     app_store(&app)?.resolve_source_match(&checksum, library_path.as_deref())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
+pub fn csdm_list_utility_events(
+    app: tauri::AppHandle,
+    filter: Option<EventFilter>,
+    library_path: Option<String>,
+) -> Result<Vec<UtilityEventSummary>, String> {
+    app_store(&app)?.utility_events(&filter.unwrap_or_default(), library_path.as_deref())
+}
+
+#[tauri::command(async)]
 pub fn csdm_list_match_utility_events(
     app: tauri::AppHandle,
     match_id: i64,
@@ -6261,15 +6397,7 @@ pub fn csdm_list_match_utility_events(
     tag_ids: Option<Vec<i64>>,
     library_path: Option<String>,
 ) -> Result<Vec<UtilityEventSummary>, String> {
-    let store = app_store(&app)?;
-    let (conn, _, _) = store.open_for_read(library_path.as_deref())?;
-    if !view_or_table_exists(&conn, "utility_events_supported")?
-        || !table_columns(&conn, "utility_events")?.contains("thrower_steamid")
-    {
-        return Ok(Vec::new());
-    }
-    queries::query_events(
-        &conn,
+    app_store(&app)?.utility_events(
         &EventFilter {
             match_ids: Some(vec![match_id]),
             favorites_only,
@@ -6277,11 +6405,11 @@ pub fn csdm_list_match_utility_events(
             tag_ids,
             ..Default::default()
         },
+        library_path.as_deref(),
     )
-    .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn csdm_get_utility_event_detail(
     app: tauri::AppHandle,
     event_id: i64,
@@ -6389,7 +6517,7 @@ pub fn csdm_remove_from_utility_collection(
     queries::remove_from_collection(&conn, collection_id, event_id).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn csdm_queue_utility_for_capture(
     app: tauri::AppHandle,
     event_ids: Vec<i64>,
@@ -6398,25 +6526,24 @@ pub fn csdm_queue_utility_for_capture(
     output_dir: Option<String>,
     library_path: Option<String>,
 ) -> Result<QueuedCaptureJobReceipt, String> {
-    app_store(&app)?.queue_utility_for_capture(
+    let receipt = app_store(&app)?.queue_utility_for_capture(
         event_ids,
         group_utility_sets.unwrap_or(true),
         utility_set_window,
         output_dir,
         library_path.as_deref(),
-    )
+    )?;
+    app.state::<crate::capture_queue::CaptureQueueState>()
+        .start_radar_worker();
+    Ok(receipt)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn csdm_list_utility_capture_jobs(
     app: tauri::AppHandle,
     library_path: Option<String>,
-) -> Result<Vec<RenderJob>, String> {
-    let (conn, _, _) = app_store(&app)?.open_for_read(library_path.as_deref())?;
-    if !table_exists(&conn, "render_jobs")? {
-        return Ok(Vec::new());
-    }
-    queries::list_render_jobs(&conn).map_err(|e| e.to_string())
+) -> Result<Vec<UtilityCaptureJob>, String> {
+    app_store(&app)?.utility_capture_jobs(library_path.as_deref())
 }
 
 #[tauri::command]
@@ -6451,6 +6578,7 @@ pub fn csdm_window_action(window: tauri::Window, action: String) -> Result<bool,
 mod tests {
     use super::*;
     use rusqlite::params;
+    use serde_json::json;
 
     #[test]
     fn fresh_library_reports_actual_empty_state_calibrated_maps_and_rejects_unported_requests() {
@@ -6722,6 +6850,19 @@ mod tests {
         assert_eq!(matches[0].team_b_score, 9);
         assert_eq!(matches[0].kill_count, 3);
         assert_eq!(matches[0].players.len(), 2);
+        let filter: FetchPlayerStatsPayload = serde_json::from_value(json!({
+            "steamId":"76561198000000001","games":["CSGO"],"ranking":"all"
+        }))
+        .unwrap();
+        assert!(
+            store
+                .fetch_matches_table(Some(filter.filters.clone()), None)
+                .unwrap()
+                .is_empty()
+        );
+        let excluded = store.fetch_player_stats(filter, None).unwrap();
+        assert_eq!(excluded.match_count, 0);
+        assert!(excluded.matches.is_empty());
 
         // 3. fetch-match-by-checksum (works for both csdm_checksum AND local-1001)
         let m1 = store
@@ -6731,6 +6872,18 @@ mod tests {
         assert_eq!(m1.checksum, m2.checksum);
         assert_eq!(m1.players.len(), 2);
         assert_eq!(m1.rounds.len(), 2);
+        let wire = serde_json::to_value(&m1).unwrap();
+        assert_eq!(wire["players"][0]["matchChecksum"], m1.checksum);
+        assert_eq!(
+            wire["rounds"][0]["freezeTimeEndTick"],
+            m1.rounds[0].freezetime_end_tick
+        );
+        assert_eq!(wire["framerate"], m1.frame_rate);
+        assert!(
+            store
+                .request("fetch-player-sprays", None, Value::Null)
+                .is_err()
+        );
         assert_eq!(m1.kills.len(), 2);
         assert_eq!(m1.damages.len(), 2);
         assert_eq!(m1.shots.len(), 1);
@@ -6889,13 +7042,80 @@ mod tests {
             [],
         )
         .unwrap();
+        // A legacy row with no source identity must never result in a
+        // successful three-camera receipt.
+        assert!(
+            store
+                .queue_utility_for_capture(vec![1000001], true, None, None, None)
+                .unwrap_err()
+                .contains("natively imported")
+        );
+        let demo = directory.path().join("capture.dem");
+        fs::write(
+            &demo,
+            demostrike::capture_preflight::build_synthetic_cs2_demo_bytes(14202, "de_mirage"),
+        )
+        .unwrap();
+        let sha = demostrike::filmstrike_locator::sha256_file(&demo).unwrap();
+        conn.execute("UPDATE matches SET file_path=?1,source_sha256=?2,parser_capability='native-full-v3' WHERE id=1001",
+            params![demo.to_str(), sha]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO players(match_id,steamid,name) VALUES(1001,'76561198000000001','Alice');
+             UPDATE utility_events SET thrower_steamid='76561198000000001', projectile_entity_id=id,
+                 detonate_tick=throw_tick+64,detonate_x=100,detonate_y=100,detonate_z=50,
+                 trajectory=json_array(json_array(throw_tick,0,0,0),json_array(throw_tick+64,100,100,50));"
+        ).unwrap();
+        let mut filter: EventFilter = serde_json::from_value(json!({
+            "maps":["de_mirage"], "utilityTypes":["smoke"], "sides":["ct"],
+            "playerNames":["alice"], "playerSteamIds":["76561198000000001"]
+        }))
+        .unwrap();
+        let found = store.utility_events(&filter, None).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, 1000001);
+        filter.teams = Some(vec!["T".into()]);
+        assert!(store.utility_events(&filter, None).unwrap().is_empty());
+        let detail = store.utility_inspector_detail(1000001, None).unwrap();
+        let json = serde_json::to_string(&detail).unwrap();
+        assert_eq!(json.matches("enemiesFlashedFacing").count(), 1);
         drop(conn);
-
         let receipt = store
             .queue_utility_for_capture(vec![1000001], true, Some(12.0), None, None)
             .unwrap();
         assert_eq!(receipt.status, "queued");
         assert_eq!(receipt.event_ids, vec![1000001, 1000002]);
+        assert_eq!(receipt.job_ids, vec![receipt.job_id]);
+        let queue = CaptureQueueStore::open(store.canonical_db_path()).unwrap();
+        let detail = queue.get_job_detail(receipt.job_id).unwrap();
+        assert_eq!(detail.job.thrower_name, "Alice");
+        assert_eq!(detail.items.len(), 6);
+        assert_eq!(detail.radar.len(), 2);
+        assert!(
+            detail
+                .items
+                .iter()
+                .all(|item| item.request_json_path.is_file())
+        );
+        assert_eq!(
+            queue
+                .radar_request(receipt.job_id, 1000001)
+                .unwrap()
+                .takes
+                .len(),
+            3
+        );
+        queue.pause_job(receipt.job_id).unwrap();
+        let history = store.utility_capture_jobs(None).unwrap();
+        assert_eq!(history[0].status, "paused");
+        assert_eq!(history[0].event_ids, receipt.event_ids);
+        fs::write(&demo, b"changed").unwrap();
+        assert!(
+            store
+                .queue_utility_for_capture(vec![1000001], false, None, None, None)
+                .unwrap_err()
+                .contains("differ")
+        );
+        assert_eq!(queue.list_jobs().unwrap().len(), 1);
 
         // External read-only fixture bytes must never be altered by read handlers
         let ext_path = directory.path().join("readonly-fixture.sqlite");
@@ -6931,6 +7151,63 @@ mod tests {
                 .contains("read-only mode")
         );
         assert_eq!(fs::read(&ext_path).unwrap(), before_bytes);
+    }
+
+    #[test]
+    #[ignore = "requires PUBLIC_CS2_DEMO from the public CS2 decoder workflow"]
+    fn public_recording_survives_restart_and_queues_a_filtered_throw() {
+        let demo = PathBuf::from(std::env::var_os("PUBLIC_CS2_DEMO").unwrap());
+        let files = demo_files(demo.parent().unwrap().to_str().unwrap()).unwrap();
+        assert!(files.iter().any(|file| Path::new(&file.path) == demo));
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("demostrike.sqlite");
+        let receipt = crate::import::import_native(&demo, &db).unwrap();
+        let store = Store::new(dir.path().to_owned());
+        let rows = store.fetch_matches_table(None, None).unwrap();
+        assert_eq!(rows.len(), 1);
+        let checksum = &rows[0].checksum;
+        let source = store.resolve_source_match(checksum, None).unwrap();
+        assert_eq!(source.match_id, receipt.match_id);
+        assert!(source.writable);
+        assert_eq!(source.csdm_match.rounds.len(), receipt.round_count);
+        assert!(!store.fetch_players_table(None, None).unwrap().is_empty());
+        assert!(!store.fetch_teams_table(None, None).unwrap().is_empty());
+        assert!(
+            !store
+                .fetch_match_grenades_throw(checksum, None)
+                .unwrap()
+                .is_empty()
+        );
+        let throws = store.utility_events(&EventFilter::default(), None).unwrap();
+        assert_eq!(throws.len(), 150);
+        let selected = throws
+            .iter()
+            .find(|t| t.has_trajectory && t.throw_tick > 400 && t.detonate_pos.is_some())
+            .unwrap();
+        let filter: EventFilter = serde_json::from_value(json!({
+            "maps":[selected.map_name], "utilityTypes":[selected.utility_type],
+            "sides":[selected.thrower_team], "playerSteamIds":[selected.thrower_steamid]
+        }))
+        .unwrap();
+        let filtered = store.utility_events(&filter, None).unwrap();
+        assert!(filtered.iter().any(|t| t.id == selected.id));
+        assert!(
+            filtered
+                .iter()
+                .all(|t| t.thrower_steamid == selected.thrower_steamid
+                    && t.utility_type == selected.utility_type
+                    && t.thrower_team == selected.thrower_team)
+        );
+        let queued = store
+            .queue_utility_for_capture(vec![selected.id], false, None, None, None)
+            .unwrap();
+        let detail = CaptureQueueStore::open(db)
+            .unwrap()
+            .get_job_detail(queued.job_id)
+            .unwrap();
+        assert_eq!(detail.items.len(), 3);
+        assert_eq!(detail.radar.len(), 1);
+        assert_eq!(detail.job.launch_count, 0);
     }
 
     #[test]

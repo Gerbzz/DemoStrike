@@ -252,7 +252,10 @@ pub struct EventFilter {
     pub match_ids: Option<Vec<i64>>,
     pub maps: Option<Vec<String>>,
     pub utility_types: Option<Vec<UtilityType>>,
+    #[serde(alias = "playerSteamIds")]
     pub thrower_steamids: Option<Vec<String>>,
+    pub player_names: Option<Vec<String>>,
+    #[serde(alias = "sides")]
     pub teams: Option<Vec<String>>,
     pub rounds: Option<Vec<i64>>,
     pub tag_ids: Option<Vec<i64>>,

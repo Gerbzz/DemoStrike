@@ -60,7 +60,7 @@ export function PlayersDuelsMatrix() {
                   <button type="button" disabled={count === 0} onClick={() => setSelectedPair(pair)}
                     aria-label={`${attacker.name} eliminated ${victim.name}: ${count}`}
                     aria-pressed={selectedPair === pair}
-                    className="w-full rounded px-8 py-4 enabled:text-blue-600 enabled:hover:bg-blue-50 enabled:underline enabled:focus-visible:outline enabled:focus-visible:outline-2 enabled:focus-visible:outline-blue-500 disabled:text-gray-500">
+                    className="w-full rounded px-8 py-4 enabled:text-orange-400 enabled:hover:bg-orange-500/15 enabled:underline enabled:focus-visible:outline enabled:focus-visible:outline-2 enabled:focus-visible:outline-orange-500 disabled:text-gray-500">
                     {count}
                   </button>
                 </td>;

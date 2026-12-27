@@ -13,10 +13,13 @@ import { VideoQueueLink } from '../upstream/cs-demo-manager/src/ui/left-bar/vide
 // and Steam VAC ban polling) are intentionally hidden in offline DemoStrike.
 export function LeftBar() {
   return (
-    <div className="flex no-scrollbar h-full w-[60px] flex-col items-center overflow-y-auto border-r border-r-gray-300 bg-gray-50">
+    <nav
+      aria-label="Primary navigation"
+      className="ds-left-bar flex no-scrollbar h-full w-[62px] flex-col items-center overflow-y-auto border-r border-r-gray-300 bg-gray-100 py-6"
+    >
       <PinnedPlayerLink />
       <div className="my-8 flex w-full px-12">
-        <div className="h-px w-full bg-gray-600" />
+        <div className="h-px w-full bg-gray-300" />
       </div>
       <MatchesLink />
       <DemosLink />
@@ -25,7 +28,9 @@ export function LeftBar() {
       <SearchLink />
       <AnalysesLink />
       <VideoQueueLink />
-      <SettingsButton />
-    </div>
+      <div className="mt-auto w-full">
+        <SettingsButton />
+      </div>
+    </nav>
   );
 }

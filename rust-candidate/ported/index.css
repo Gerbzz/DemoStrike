@@ -1,5 +1,354 @@
-/* Build the original design system while scanning the preserved source tree.
-   Tailwind's default scan starts at the ported Vite working directory. */
+/* Build the preserved CSDM layout system while lifting the palette and surfaces
+   into PWDS 2026 Dark-Studio (DemoStrike). */
 @import '../upstream/cs-demo-manager/src/ui/index.css';
 @source '../upstream/cs-demo-manager/src/ui';
 @source './';
+
+:root {
+  /* PWDS 2026 Dark-Studio layered surfaces (replaces raw #000000 wireframes) */
+  --dark-gray-50: #0d1017;
+  --dark-gray-75: #111520;
+  --dark-gray-100: #131722;
+  --dark-gray-200: #1a2030;
+  --dark-gray-300: #232a3a;
+  --dark-gray-400: #313b52;
+  --dark-gray-500: #55617a;
+  --dark-gray-600: #76839e;
+  --dark-gray-700: #9aa6be;
+  --dark-gray-800: #d5dce9;
+  --dark-gray-900: #f3f6fc;
+
+  /* Strike Orange accent scale */
+  --dark-orange-400: #fb923c;
+  --dark-orange-500: #f97316;
+  --dark-orange-600: #ea580c;
+  --dark-orange-700: #c2410c;
+
+  /* Crisp tactical status & CT/T semantic colors */
+  --dark-blue-400: #60a5fa;
+  --dark-blue-500: #3b82f6;
+  --dark-blue-600: #2563eb;
+  --dark-blue-700: #1d4ed8;
+
+  --dark-green-400: #34d399;
+  --dark-green-500: #10b981;
+  --dark-green-600: #059669;
+  --dark-green-700: #047857;
+
+  --dark-red-400: #f87171;
+  --dark-red-500: #ef4444;
+  --dark-red-600: #dc2626;
+  --dark-red-700: #b91c1c;
+
+  --color-ct: #60a5fa;
+  --color-terro: #f59e0b;
+
+  --title-bar-height: 40px;
+  --table-row-height: 38px;
+
+  --ds-bg-canvas: #0d1017;
+  --ds-bg-surface: #131722;
+  --ds-bg-elevated: #181e2c;
+  --ds-bg-hover: #1d2436;
+  --ds-border: #232a3a;
+  --ds-border-strong: #323d56;
+  --ds-accent: #f97316;
+  --ds-accent-hover: #ea580c;
+  --ds-accent-soft: rgba(249, 115, 22, 0.14);
+  --ds-accent-border: rgba(249, 115, 22, 0.45);
+  --ds-font-mono: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+html.dark {
+  color-scheme: dark;
+  --overlay-color: rgba(7, 9, 14, 0.72);
+}
+
+@layer base {
+  html.dark body {
+    background-color: var(--ds-bg-canvas);
+    color: var(--dark-gray-800);
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+
+  html.dark *:focus-visible {
+    outline: 2px solid var(--ds-accent);
+    outline-offset: 1px;
+  }
+
+  html.dark code,
+  html.dark pre {
+    font-family: var(--ds-font-mono);
+    background-color: #171d2b;
+    border: 1px solid var(--ds-border);
+    color: #e2e8f0;
+  }
+
+  html.dark ::-webkit-scrollbar {
+    background-color: var(--ds-bg-canvas);
+    width: 9px;
+    height: 9px;
+  }
+
+  html.dark ::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background-color: #252e42;
+    border: 2px solid var(--ds-bg-canvas);
+  }
+
+  html.dark ::-webkit-scrollbar-thumb:hover {
+    background-color: #3a4763;
+  }
+
+  html.dark input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']),
+  html.dark select,
+  html.dark textarea {
+    background-color: #111520;
+    border-color: #2a3347;
+    color: #eef2fa;
+    transition: border-color 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+  }
+
+  html.dark input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):focus,
+  html.dark select:focus,
+  html.dark textarea:focus {
+    border-color: var(--ds-accent);
+    box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.18);
+    outline: none;
+  }
+
+  html.dark input[type='checkbox'] {
+    accent-color: var(--ds-accent);
+  }
+
+  html.dark input[type='range'] {
+    accent-color: var(--ds-accent);
+  }
+
+  /* Tabular monospace polish for stats and numeric readouts */
+  .tabular-nums {
+    font-family: var(--ds-font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Lift raw black CSDM data tables into crisp studio grids */
+  html.dark table {
+    border-color: var(--ds-border);
+  }
+
+  html.dark thead th {
+    background-color: #131722;
+    color: #9aa6be;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+  }
+
+  html.dark tbody tr {
+    transition: background-color 100ms ease;
+  }
+
+  html.dark tbody tr:hover {
+    background-color: #171d2c;
+  }
+}
+
+/* PWDS 2026 Dark-Studio component primitives */
+.ds-surface {
+  background-color: var(--ds-bg-surface);
+  border: 1px solid var(--ds-border);
+  border-radius: 8px;
+}
+
+.ds-panel {
+  background-color: #111622;
+  border: 1px solid var(--ds-border);
+  border-radius: 8px;
+}
+
+.ds-btn-strike {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(249, 115, 22, 0.7);
+  background-color: var(--ds-accent);
+  color: #ffffff;
+  font-weight: 600;
+  padding: 6px 12px;
+  font-size: 13px;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 80ms ease;
+}
+
+.ds-btn-strike:hover:not(:disabled) {
+  background-color: var(--ds-accent-hover);
+  border-color: #fb923c;
+}
+
+.ds-btn-strike:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ds-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 6px;
+  border: 1px solid #2e384e;
+  background-color: #161c2a;
+  color: #e5ebf7;
+  font-weight: 500;
+  padding: 6px 12px;
+  font-size: 13px;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.ds-btn-secondary:hover:not(:disabled) {
+  background-color: #1e2638;
+  border-color: #465474;
+  color: #ffffff;
+}
+
+.ds-btn-secondary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ds-btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: #aeb8cc;
+  font-weight: 500;
+  padding: 5px 10px;
+  font-size: 13px;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.ds-btn-ghost:hover:not(:disabled) {
+  background-color: #1a2132;
+  color: #f3f6fc;
+}
+
+.ds-btn-ghost:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ds-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 9999px;
+  border: 1px solid var(--ds-border-strong);
+  background-color: #151b29;
+  color: #c7d2e6;
+  padding: 2px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.ds-pill-accent {
+  border-color: var(--ds-accent-border);
+  background-color: var(--ds-accent-soft);
+  color: #fdba74;
+}
+
+.ds-pill-ok {
+  border-color: rgba(16, 185, 129, 0.4);
+  background-color: rgba(16, 185, 129, 0.12);
+  color: #6ee7b7;
+}
+
+.ds-pill-warn {
+  border-color: rgba(245, 158, 11, 0.45);
+  background-color: rgba(245, 158, 11, 0.14);
+  color: #fcd34d;
+}
+
+.ds-pill-err {
+  border-color: rgba(239, 68, 68, 0.45);
+  background-color: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+}
+
+.ds-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 6px;
+  border: 1px solid var(--ds-border);
+  background-color: #131722;
+  color: #b7c2d6;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.ds-chip:hover {
+  border-color: #3a4763;
+  background-color: #1a2132;
+  color: #f3f6fc;
+}
+
+.ds-chip-active {
+  border-color: var(--ds-accent-border);
+  background-color: var(--ds-accent-soft);
+  color: #ffedd5;
+}
+
+.ds-mono {
+  font-family: var(--ds-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Studio sidebar active accent rail */
+.ds-left-bar a[aria-current='page'] {
+  position: relative;
+  color: #f97316 !important;
+  background-color: rgba(249, 115, 22, 0.1);
+}
+
+.ds-left-bar a[aria-current='page']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background-color: #f97316;
+}
+
+/* Active match sub-tab underline */
+html.dark a[aria-current='page'].min-w-fit::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background-color: #f97316;
+}

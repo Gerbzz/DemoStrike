@@ -208,7 +208,8 @@ impl Default for RadarRenderConfig {
 }
 
 /// Summary report returned after rendering `radar_pip.mp4`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RadarRenderReport {
     pub output_path: PathBuf,
     pub width: u32,
@@ -301,32 +302,19 @@ pub fn render_radar_pip(
             config.width, config.height
         ))
     })?;
-    let mut hold_cache: Option<Vec<u8>> = None;
-    let mut current_frame = Vec::with_capacity((config.width * config.height * 4) as usize);
-
     let ffmpeg_path = config
         .ffmpeg_path
         .clone()
         .unwrap_or_else(encoder::default_ffmpeg_path);
 
-    let mut frame_bufs: Vec<Vec<u8>> = Vec::with_capacity(timeline.total_frames as usize);
-    for frame in 0..timeline.total_frames {
-        if timeline.is_hold_frame(frame) {
-            if let Some(cached) = hold_cache.as_ref() {
-                frame_bufs.push(cached.clone());
-                continue;
-            }
+    // Stream each frame to the encoder. A full throw otherwise retains hundreds
+    // of MiB of RGBA data, including identical frames during the lineup hold.
+    let frames = (0..timeline.total_frames).map(|frame| {
+        if !timeline.is_hold_frame(frame) || frame == timeline.hold_start_frame {
             render_radar_frame(&scene, &timeline, frame, &mut canvas);
-            let bytes = canvas.data().to_vec();
-            hold_cache = Some(bytes.clone());
-            frame_bufs.push(bytes);
-        } else {
-            render_radar_frame(&scene, &timeline, frame, &mut canvas);
-            current_frame.clear();
-            current_frame.extend_from_slice(canvas.data());
-            frame_bufs.push(current_frame.clone());
         }
-    }
+        Ok(canvas.data().to_vec())
+    });
 
     let encoded = encoder::encode_rgba_frames(
         &ffmpeg_path,
@@ -334,7 +322,7 @@ pub fn render_radar_pip(
         config.width,
         config.height,
         timeline.fps,
-        frame_bufs.iter().map(|b| Ok(b.as_slice())),
+        frames,
     )?;
 
     Ok(RadarRenderReport {

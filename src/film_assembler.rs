@@ -1677,14 +1677,26 @@ fn run_filmcraft_cli(cli_exe: &Path, args: &[OsString]) -> Result<Value, String>
             stdout.trim()
         ));
     }
-    let parsed: Value = serde_json::from_slice(&output.stdout).map_err(|error| {
-        format!(
-            "filmcraft-cli did not return valid JSON: {error}; stdout={}",
-            String::from_utf8_lossy(&output.stdout)
-        )
-    })?;
-    check_cli_output_offline_media(&parsed)?;
-    Ok(parsed)
+    parse_cli_output(&output.stdout)
+}
+
+/// Inspect emits one (possibly pretty-printed) document. Run emits a JSON
+/// document per script command, including commands before a failure.
+fn parse_cli_output(stdout: &[u8]) -> Result<Value, String> {
+    let mut last = None;
+    for reply in serde_json::Deserializer::from_slice(stdout).into_iter::<Value>() {
+        let reply = reply.map_err(|e| format!("invalid filmcraft-cli JSON: {e}"))?;
+        check_cli_output_offline_media(&reply)?;
+        if reply["ok"] == false
+            || reply["result"]["errors"]
+                .as_array()
+                .is_some_and(|errors| !errors.is_empty())
+        {
+            return Err(format!("filmcraft-cli command failed: {reply}"));
+        }
+        last = Some(reply);
+    }
+    last.ok_or_else(|| "filmcraft-cli returned no results".into())
 }
 
 fn find_item_id_by_name(project_inspect: &Value, expected_name: &str) -> Result<u64, String> {
@@ -1765,6 +1777,48 @@ fn file_name_str(path: &Path) -> Result<&str, String> {
         .ok_or_else(|| format!("invalid filename in path {}", path.display()))
 }
 
+/// HLAE uses video.mp4 and audio.wav in several take directories. The
+/// FilmCraft project listing can contain only basenames, so duplicate names
+/// would silently select the first camera or audio track twice.
+fn unambiguous_media(
+    media: &EditMediaBindings,
+    assembly_dir: &Path,
+) -> Result<EditMediaBindings, String> {
+    let paths = media.ordered_import_paths()?;
+    let mut names = HashSet::new();
+    let mut collision = false;
+    for path in paths {
+        if !path.is_file() {
+            return Err(format!("missing assembly media: {}", path.display()));
+        }
+        collision |= !names.insert(file_name_str(path)?.to_lowercase());
+    }
+    if !collision {
+        return Ok(media.clone());
+    }
+    let dir = assembly_dir.join("media");
+    fs::create_dir(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let link = |source: &Path, label: &str| -> Result<Option<PathBuf>, String> {
+        let mut dest = dir.join(label);
+        if let Some(extension) = source.extension() {
+            dest.set_extension(extension);
+        }
+        if fs::hard_link(source, &dest).is_err() {
+            fs::copy(source, &dest)
+                .map_err(|e| format!("cannot stage {}: {e}", source.display()))?;
+        }
+        Ok(Some(dest))
+    };
+    Ok(EditMediaBindings {
+        pov: link(paths[0], "pov")?,
+        third: link(paths[1], "third")?,
+        projectile: link(paths[2], "projectile")?,
+        radar_pip: link(paths[3], "radar_pip")?,
+        pov_wav: link(paths[4], "pov_audio")?,
+        projectile_wav: link(paths[5], "projectile_audio")?,
+    })
+}
+
 /// Runs the full staged `filmcraft-cli` assembly (stages 01–04, optional 05–08 Short,
 /// optional 09 export) inside a brand-new unique folder, preserving every `.jsonl` script.
 pub fn assemble_throw_project(
@@ -1784,6 +1838,8 @@ pub fn assemble_throw_project(
 
     let assembly_dir =
         create_unique_assembly_dir(&request.output_parent_dir, &timing.project_name)?;
+    let staged_media = unambiguous_media(media, &assembly_dir)?;
+    let media = &staged_media;
     let empty_data_dir = assembly_dir.join("cli-data-dir");
     fs::create_dir(&empty_data_dir).map_err(|error| {
         format!(
@@ -1980,6 +2036,22 @@ pub fn assemble_throw_project(
         short_sequence_name = Some(SEQUENCE_SHORT_9X16.into());
     }
 
+    // Reopen the saved project in a clean CLI process, so fonts resolved only
+    // in the authoring session cannot silently disappear in the handoff.
+    let fonts = run_filmcraft_cli(
+        cli_exe,
+        &[
+            "--data-dir".into(),
+            empty_data_dir.as_os_str().to_owned(),
+            "--project".into(),
+            project_path.as_os_str().to_owned(),
+            "exec".into(),
+            "graphics.fonts.used".into(),
+            "{}".into(),
+        ],
+    )?;
+    check_missing_fonts(fonts.get("result").unwrap_or(&fonts))?;
+
     let mut guide_mp4 = None;
     let mut short_mp4 = None;
     if request.run_export {
@@ -1999,6 +2071,17 @@ pub fn assemble_throw_project(
             cli_exe,
             &build_cli_run_args(&empty_data_dir, &s09_path, &project_path, false, false),
         )?;
+        for path in std::iter::once(&guide_path).chain(short_path.iter()) {
+            if !path
+                .metadata()
+                .is_ok_and(|info| info.is_file() && info.len() > 0)
+            {
+                return Err(format!(
+                    "FilmStrike did not write an export to {}",
+                    path.display()
+                ));
+            }
+        }
         guide_mp4 = Some(guide_path);
         short_mp4 = short_path;
     }
@@ -2102,12 +2185,62 @@ mod tests {
         (plan, bindings)
     }
 
+    #[test]
+    fn cli_checks_every_script_reply_and_preserves_inspect_documents() {
+        let ok = br#"{"ok":true,"line":1}
+                     {"ok":true,"line":2}"#;
+        assert_eq!(parse_cli_output(ok).unwrap()["line"], 2);
+        assert_eq!(
+            parse_cli_output(b"{\n\"tracks\": []\n}").unwrap()["tracks"],
+            json!([])
+        );
+        for failure in [
+            r#"{"ok":false}"#,
+            r#"{"ok":true,"result":{"errors":["unreadable"]}}"#,
+            r#"{"result":{"offlineMedia":["gone.mp4"]}}"#,
+            "bad",
+        ] {
+            assert!(parse_cli_output(format!("{failure}\n{{\"ok\":true}}").as_bytes()).is_err());
+        }
+        assert!(parse_cli_output(b"").is_err());
+    }
+
     fn parse_jsonl(script: &str) -> Vec<Value> {
         script
             .lines()
             .filter(|line| !line.trim().is_empty())
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn same_named_hlae_takes_keep_distinct_camera_and_audio_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = |role: &str, file: &str| {
+            let path = dir.path().join(role).join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, format!("{role}/{file}")).unwrap();
+            Some(path)
+        };
+        let media = EditMediaBindings {
+            pov: source("pov", "screen.mp4"),
+            third: source("third", "video.mp4"),
+            projectile: source("projectile", "video.mp4"),
+            radar_pip: source("radar", "radar_pip.mp4"),
+            pov_wav: source("pov", "audio.wav"),
+            projectile_wav: source("projectile", "audio.wav"),
+        };
+        let staged = unambiguous_media(&media, dir.path()).unwrap();
+        let mut names = HashSet::new();
+        for (input, output) in media
+            .ordered_import_paths()
+            .unwrap()
+            .into_iter()
+            .zip(staged.ordered_import_paths().unwrap())
+        {
+            assert!(names.insert(output.file_name().unwrap()));
+            assert_eq!(fs::read(input).unwrap(), fs::read(output).unwrap());
+        }
     }
 
     #[test]

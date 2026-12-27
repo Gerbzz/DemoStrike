@@ -132,7 +132,10 @@ impl ImportQueue {
             .transaction()
             .map_err(|error| error.to_string())?;
         transaction
-            .execute_batch("ALTER TABLE import_jobs RENAME TO import_jobs_before_cancel;")
+            .execute_batch(
+                "ALTER TABLE import_jobs RENAME TO import_jobs_before_cancel;
+                 DROP INDEX IF EXISTS idx_import_jobs_active_path;",
+            )
             .map_err(|error| error.to_string())?;
         transaction
             .execute_batch(CREATE_QUEUE_TABLE)
@@ -301,7 +304,7 @@ impl ImportQueue {
     fn claim(&self) -> Result<Option<(i64, String, bool)>, String> {
         let mut connection = self.open()?;
         let transaction = connection
-            .transaction()
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|error| error.to_string())?;
         let next: Option<(i64, String, bool)> = transaction
             .query_row(
@@ -378,24 +381,38 @@ impl ImportQueue {
         if !self.library.is_file() {
             return Ok(None);
         }
-        let library = self.library.to_string_lossy();
-        let snapshot = crate::library::list_matches(&library).map_err(|error| error.to_string())?;
-        let Some(match_row) = snapshot
-            .matches
-            .into_iter()
-            .find(|item| item.demo_file_path.as_deref() == Some(source))
-        else {
+        // The first import can be interrupted before the parser initializes
+        // any match tables. The queue itself already created the SQLite file.
+        let conn =
+            Connection::open_with_flags(&self.library, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(|e| e.to_string())?;
+        let has_matches: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='matches')",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if !has_matches {
             return Ok(None);
-        };
-        Ok(Some(ImportReceipt {
-            path: library.into_owned(),
-            match_id: match_row.id,
-            map_name: match_row.map_name,
-            player_count: usize::try_from(match_row.player_count)
-                .map_err(|error| error.to_string())?,
-            round_count: usize::try_from(match_row.round_count)
-                .map_err(|error| error.to_string())?,
-        }))
+        }
+        conn.query_row(
+            "SELECT m.id, m.map_name, (SELECT COUNT(*) FROM players WHERE match_id=m.id),
+                    (SELECT COUNT(*) FROM rounds WHERE match_id=m.id)
+             FROM matches m WHERE file_path=?1 ORDER BY m.id DESC LIMIT 1",
+            [source],
+            |r| {
+                Ok(ImportReceipt {
+                    path: self.library.to_string_lossy().into_owned(),
+                    match_id: r.get(0)?,
+                    map_name: r.get(1)?,
+                    player_count: r.get(2)?,
+                    round_count: r.get(3)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| format!("Cannot recover import receipt: {e}"))
     }
 
     pub fn start(self: &Arc<Self>) {
@@ -525,6 +542,21 @@ mod tests {
             .unwrap();
     }
 
+    // Import jobs and match data now share the same WAL database. Compare
+    // the complete saved match and its source, excluding the changed receipt.
+    fn saved_match(queue: &ImportQueue, source: &str) -> (String, Vec<u8>) {
+        let conn = queue.open().unwrap();
+        let saved = conn
+            .query_row(
+                "SELECT json_group_array(json_array(id,file_name,file_path,map_name,score_ct,
+                score_t,imported_at,parser_capability)) FROM matches",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        (saved, std::fs::read(source).unwrap())
+    }
+
     #[test]
     fn interrupted_queue_job_is_recovered_without_losing_history() {
         let temporary = tempfile::tempdir().unwrap();
@@ -586,6 +618,10 @@ mod tests {
         drop(connection);
         let queue = ImportQueue::new(temporary.path()).unwrap();
         let connection = queue.open().unwrap();
+        assert!(connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_import_jobs_active_path' AND tbl_name='import_jobs')",
+            [], |r| r.get::<_, bool>(0)
+        ).unwrap());
         assert_eq!(
             ImportQueue::read_job(&connection, 1)
                 .unwrap()
@@ -773,7 +809,7 @@ mod tests {
             )
             .unwrap();
         seed_committed_match(&queue, &source);
-        let library_before = std::fs::read(&queue.library).unwrap();
+        let library_before = saved_match(&queue, &source);
         drop(queue); // Simulated crash before queue.finish persisted the receipt.
 
         let recovered = ImportQueue::new(temporary.path()).unwrap();
@@ -782,7 +818,7 @@ mod tests {
         assert!(job.recovered);
         assert_eq!(job.receipt.unwrap().match_id, 7);
         assert!(recovered.cancel(1).is_err());
-        assert_eq!(std::fs::read(&recovered.library).unwrap(), library_before);
+        assert_eq!(saved_match(&recovered, &source), library_before);
     }
 
     #[test]
@@ -801,7 +837,7 @@ mod tests {
             )
             .unwrap();
         seed_committed_match(&queue, &source);
-        let library_before = std::fs::read(&queue.library).unwrap();
+        let library_before = saved_match(&queue, &source);
         let queued = queue.cancel(1).unwrap();
         assert_eq!(queued.state, "completed");
         assert_eq!(queued.receipt.as_ref().unwrap().match_id, 7);
@@ -821,6 +857,6 @@ mod tests {
         assert_eq!(running.receipt.as_ref().unwrap().match_id, 7);
         assert!(control.can_cancel(), "existing match must not be cancelled");
         queue.finish(1, Ok(running.receipt.unwrap())).unwrap();
-        assert_eq!(std::fs::read(&queue.library).unwrap(), library_before);
+        assert_eq!(saved_match(&queue, &source), library_before);
     }
 }
