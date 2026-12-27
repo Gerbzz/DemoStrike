@@ -121,7 +121,7 @@ export function MatchesTable({ onOpenLibrary, autoOpenRecovered }: {
     );
   }
 
-  if (table.getRowCount() === 0) {
+  if (table.getRowCount() === 0 || localStorage.getItem(manualLibraryChangeKey) === '1') {
     return (
       <CenteredContent>
         <div className="flex w-full max-w-[600px] flex-col items-center gap-y-16 text-center">
