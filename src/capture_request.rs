@@ -6,6 +6,7 @@ use crate::domain::{ParserCapabilities, TrajPoint, Vec3};
 use rusqlite::{Connection, OpenFlags, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -190,7 +191,38 @@ pub fn build_capture_request_with_options(
 ) -> Result<CaptureRequest, String> {
     let conn = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| format!("cannot open match database read-only: {e}"))?;
-    let detail = queries::get_event_detail(&conn, event_id).map_err(|e| e.to_string())?;
+    build_request(&conn, event_id, options, &mut HashMap::new())
+}
+
+/// All throws in a batch share a SQLite read snapshot and one source hash
+/// per demo. Rechecking a multi-GB demo once per grenade stalls large queues.
+pub(crate) fn build_batch_requests(
+    database: &Path,
+    event_ids: &[i64],
+    options: CaptureRequestOptions,
+) -> Result<Vec<CaptureRequest>, String> {
+    let mut conn = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| format!("cannot open match database read-only: {e}"))?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let mut seen = HashSet::new();
+    let mut hashes = HashMap::new();
+    event_ids
+        .iter()
+        .copied()
+        .filter(|id| seen.insert(*id))
+        .map(|id| {
+            build_request(&tx, id, options, &mut hashes).map_err(|e| format!("throw {id}: {e}"))
+        })
+        .collect()
+}
+
+fn build_request(
+    conn: &Connection,
+    event_id: i64,
+    options: CaptureRequestOptions,
+    hashes: &mut HashMap<PathBuf, (String, u64)>,
+) -> Result<CaptureRequest, String> {
+    let detail = queries::get_event_detail(conn, event_id).map_err(|e| e.to_string())?;
     if !matches!(
         detail.summary.parser_capability,
         ParserCapabilities::NativeCombatFlashV1
@@ -220,7 +252,14 @@ pub fn build_capture_request_with_options(
     let projectile_entity_id =
         projectile_entity_id.ok_or("selected event has no causal projectile identity")?;
     let source = PathBuf::from(&detail.demo_path);
-    let (actual_hash, demo_bytes) = hash_source(&source)?;
+    let (actual_hash, demo_bytes) = match hashes.get(&source) {
+        Some(identity) => identity.clone(),
+        None => {
+            let identity = hash_source(&source)?;
+            hashes.insert(source.clone(), identity.clone());
+            identity
+        }
+    };
     if actual_hash != stored_hash.to_ascii_lowercase() {
         return Err(
             "source demo bytes differ from the imported match; capture request was not created"
@@ -269,26 +308,34 @@ pub fn build_capture_request_with_options(
     let release_tail = (detail.tick_rate * 0.5).round() as i64;
     let effect_tail_secs = options
         .effect_tail_secs_override
-        .filter(|v| v.is_finite() && *v > 0.0)
         .unwrap_or_else(|| default_effect_tail_secs(event.utility_type.as_str()));
+    if !effect_tail_secs.is_finite() || effect_tail_secs <= 0.0 {
+        return Err("effect tail must be a positive duration".into());
+    }
     let effect_tail = (detail.tick_rate * effect_tail_secs).round() as i64;
+    let release_end = throw_tick
+        .checked_add(release_tail)
+        .ok_or("release tick overflow")?;
+    let effect_end = detonate_tick
+        .checked_add(effect_tail)
+        .ok_or("effect tail tick overflow")?;
     let takes = vec![
         PlannedTake {
             camera_role: "player_pov".into(),
             start_tick: throw_tick.saturating_sub(pre_roll).max(0),
-            end_tick: throw_tick + release_tail,
+            end_tick: release_end,
         },
         PlannedTake {
             camera_role: "projectile".into(),
             start_tick: throw_tick,
-            end_tick: detonate_tick + effect_tail,
+            end_tick: effect_end,
         },
         PlannedTake {
             camera_role: "third_person_reference".into(),
             start_tick: throw_tick
                 .saturating_sub((detail.tick_rate * 2.0).round() as i64)
                 .max(0),
-            end_tick: throw_tick + release_tail,
+            end_tick: release_end,
         },
     ];
     if takes.iter().any(|take| take.start_tick >= take.end_tick) {

@@ -19,11 +19,14 @@ use demostrike::demo_upgrade::{
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use tauri::State;
 
+#[derive(Clone)]
 pub struct CaptureQueueState {
-    db_path: PathBuf,
-    default_batch_root: PathBuf,
+    pub(crate) db_path: PathBuf,
+    pub(crate) default_batch_root: PathBuf,
+    pub(crate) radar_lock: Arc<Mutex<()>>,
 }
 
 impl CaptureQueueState {
@@ -36,21 +39,31 @@ impl CaptureQueueState {
         Ok(Self {
             db_path,
             default_batch_root,
+            radar_lock: Arc::new(Mutex::new(())),
         })
     }
 
-    fn store(&self) -> Result<CaptureQueueStore, String> {
+    pub(crate) fn store(&self) -> Result<CaptureQueueStore, String> {
         CaptureQueueStore::open(&self.db_path)
     }
 
     pub fn recover_on_startup(&self) -> Result<Vec<BatchRecoveryReport>, String> {
-        self.store()?.reconcile_and_recover_crashed_jobs()
+        let store = self.store()?;
+        store
+            .connect()?
+            .execute(
+                "UPDATE capture_radar_tasks SET status='queued' WHERE status='rendering'",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+        store.reconcile_and_recover_crashed_jobs()
     }
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnqueueCaptureBatchPayload {
+    pub library_path: Option<String>,
     #[serde(default)]
     pub event_ids: Vec<i64>,
     #[serde(default)]
@@ -94,8 +107,25 @@ pub struct UpgradeLegacyDemoResult {
 }
 
 #[tauri::command]
-pub fn csdm_enqueue_capture_batch(
+pub async fn csdm_enqueue_capture_batch(
+    app: tauri::AppHandle,
     state: State<'_, CaptureQueueState>,
+    payload: EnqueueCaptureBatchPayload,
+) -> Result<Vec<CaptureJobRecord>, String> {
+    let library = crate::csdm::app_store(&app)?;
+    let queue = state.inner().clone();
+    let jobs = tauri::async_runtime::spawn_blocking(move || {
+        library.open_for_write(payload.library_path.as_deref())?;
+        enqueue_batch(&queue, payload)
+    })
+    .await
+    .map_err(|e| format!("Capture planning failed: {e}"))??;
+    state.start_radar_worker();
+    Ok(jobs)
+}
+
+fn enqueue_batch(
+    state: &CaptureQueueState,
     payload: EnqueueCaptureBatchPayload,
 ) -> Result<Vec<CaptureJobRecord>, String> {
     let store = state.store()?;
@@ -109,6 +139,9 @@ pub fn csdm_enqueue_capture_batch(
         keep_raw_on_crash: payload.keep_raw_on_crash,
     };
     if !payload.requests.is_empty() {
+        if !payload.event_ids.is_empty() {
+            return Err("Supply eventIds or requests, not both.".into());
+        }
         return store.enqueue_capture_requests(&payload.requests, &options);
     }
     let request_options = CaptureRequestOptions {
@@ -152,7 +185,9 @@ pub fn csdm_resume_capture_job(
     state: State<'_, CaptureQueueState>,
     job_id: i64,
 ) -> Result<CaptureJobDetail, String> {
-    state.store()?.resume_job(job_id)
+    let detail = state.store()?.resume_job(job_id)?;
+    state.start_radar_worker();
+    Ok(detail)
 }
 
 #[tauri::command]
@@ -163,14 +198,14 @@ pub fn csdm_cancel_capture_job(
     state.store()?.cancel_job(job_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn csdm_recover_capture_queue(
     state: State<'_, CaptureQueueState>,
 ) -> Result<Vec<BatchRecoveryReport>, String> {
     state.store()?.reconcile_and_recover_crashed_jobs()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn csdm_upgrade_legacy_demo(
     payload: UpgradeLegacyDemoPayload,
 ) -> Result<UpgradeLegacyDemoResult, String> {
@@ -193,7 +228,7 @@ pub fn csdm_upgrade_legacy_demo(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn csdm_diagnose_controlled_folder_access(
     protected_paths: Option<Vec<PathBuf>>,
     tool_paths: Option<Vec<PathBuf>>,

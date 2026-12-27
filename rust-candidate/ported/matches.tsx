@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { Status } from 'csdm/common/types/status';
 import { MatchesActionBar } from 'csdm/ui/matches/actionbar/action-bar';
 import { MatchesTableStatusBar } from 'csdm/ui/matches/table/matches-status-bar';
@@ -17,27 +17,28 @@ import { describe, durationSeconds, invoke, libraryPathKey, matchRouteKey } from
 import { DemoImport, cancelImport } from './demo-import';
 import type { ImportJob } from './demo-import';
 import type { LibrarySnapshot, MatchSummary } from './match-data';
-
+import { exportLibraryDcnCatalog, PreflightStatusPill, useCapturePreflight } from './dcn-studio';
+import type { DcnCatalogExportReceipt } from './dcn-studio';
 
 const columns: readonly Column<MatchSummary>[] = [
-  { id: 'fileName', accessor: 'fileName', headerText: 'Demo', headerTooltip: 'Demo file name', width: 210 },
-  { id: 'mapName', accessor: 'mapName', headerText: 'Map', headerTooltip: 'Recorded map', width: 125 },
-  { id: 'scoreCt', accessor: 'scoreCt', headerText: 'CT', headerTooltip: 'Recorded CT score', width: 55, textAlign: 'right' },
-  { id: 'scoreT', accessor: 'scoreT', headerText: 'T', headerTooltip: 'Recorded T score', width: 55, textAlign: 'right' },
-  { id: 'roundCount', accessor: 'roundCount', headerText: 'Rounds', headerTooltip: 'Recorded round rows', width: 75, textAlign: 'right' },
-  { id: 'playerCount', accessor: 'playerCount', headerText: 'Players', headerTooltip: 'Recorded player rows', width: 75, textAlign: 'right' },
-  { id: 'utilityCount', accessor: 'utilityCount', headerText: 'Utility', headerTooltip: 'Recorded utility events', width: 70, textAlign: 'right' },
-  { id: 'duration', accessor: (match) => durationSeconds(match) ?? 'Unavailable',
+  { id: 'fileName', accessor: 'fileName', headerText: 'Demo', headerTooltip: 'Demo file name', width: 220 },
+  { id: 'mapName', accessor: 'mapName', headerText: 'Map', headerTooltip: 'Recorded map', width: 130 },
+  { id: 'scoreCt', accessor: 'scoreCt', headerText: 'CT', headerTooltip: 'Recorded CT score', width: 58, textAlign: 'right' },
+  { id: 'scoreT', accessor: 'scoreT', headerText: 'T', headerTooltip: 'Recorded T score', width: 58, textAlign: 'right' },
+  { id: 'roundCount', accessor: 'roundCount', headerText: 'Rounds', headerTooltip: 'Recorded round rows', width: 78, textAlign: 'right' },
+  { id: 'playerCount', accessor: 'playerCount', headerText: 'Players', headerTooltip: 'Recorded player rows', width: 78, textAlign: 'right' },
+  { id: 'utilityCount', accessor: 'utilityCount', headerText: 'Utility', headerTooltip: 'Recorded utility events', width: 76, textAlign: 'right' },
+  { id: 'duration', accessor: (match: MatchSummary) => durationSeconds(match) ?? 'Unavailable',
     headerText: 'Duration', headerTooltip: 'Duration from recorded ticks and tick rate; - means unavailable', width: 105,
     formatter: (seconds: number | string) => typeof seconds === 'number' ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : '-' },
-  { id: 'importedAt', accessor: 'importedAt', headerText: 'Imported', headerTooltip: 'DemoStrike import time', width: 175,
+  { id: 'importedAt', accessor: 'importedAt', headerText: 'Imported', headerTooltip: 'DemoStrike import time', width: 180,
     formatter: (value: string) => {
       const date = new Date(value);
       return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
     } },
 ];
 
-function SourceMatches({ path, onChangeLibrary, onOpenLibrary }: { path: string; onChangeLibrary: () => void; onOpenLibrary: (path: string) => void }) {
+function SourceMatches({ path, onChangeLibrary }: { path: string; onChangeLibrary: () => void; onOpenLibrary: (path: string) => void }) {
   const navigate = useNavigate();
   const [matches, setMatches] = useState<MatchSummary[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -49,7 +50,12 @@ function SourceMatches({ path, onChangeLibrary, onOpenLibrary }: { path: string;
   const [jobs, setJobs] = useState<ImportJob[]>([]);
   const [queueError, setQueueError] = useState('');
   const [cancellingId, setCancellingId] = useState<number | null>(null);
+  const [exportingDcn, setExportingDcn] = useState(false);
+  const [dcnReceipt, setDcnReceipt] = useState<DcnCatalogExportReceipt | null>(null);
+  const [dcnError, setDcnError] = useState('');
+  const { preflight, refreshPreflight } = useCapturePreflight(path);
   const seenCompleted = useRef(new Set<number>());
+
   const table = useTable<MatchSummary>({
     columns,
     data: matches,
@@ -106,65 +112,165 @@ function SourceMatches({ path, onChangeLibrary, onOpenLibrary }: { path: string;
     return () => { active = false; window.clearInterval(timer); };
   }, []);
 
+  const handleExportDcn = async () => {
+    if (exportingDcn || matches.length === 0) return;
+    setExportingDcn(true);
+    setDcnError('');
+    setDcnReceipt(null);
+    try {
+      const receipt = await exportLibraryDcnCatalog(path, matches);
+      setDcnReceipt(receipt);
+    } catch (failure) {
+      setDcnError(describe(failure));
+    } finally {
+      setExportingDcn(false);
+    }
+  };
+
   return (
     <>
       <ActionBar
-        left={<>
-          <Button onClick={onChangeLibrary}>Change library</Button>
-          <Button onClick={() => setRefresh((value) => value + 1)}>Refresh</Button>
-          <Button onClick={() => setShowImport((value) => !value)}>{showImport ? 'Close import' : 'Import demo'}</Button>
+        start={<>
+          <button
+            type="button"
+            onClick={() => setShowImport((value) => !value)}
+            className="ds-btn-strike"
+          >
+            {showImport ? 'Close import' : 'Import demo'}
+          </button>
           <Button isDisabled={selectedId === null} onClick={() => {
             if (selectedId !== null) void navigate(matchRouteKey(selectedId));
           }}>Open match</Button>
+          <Button onClick={() => setRefresh((value) => value + 1)}>Refresh</Button>
+          <Button onClick={onChangeLibrary}>Change library</Button>
+          <button
+            type="button"
+            disabled={exportingDcn || matches.length === 0}
+            onClick={() => void handleExportDcn()}
+            className="ds-btn-secondary"
+            title="Export recorded utility throws from this library as a Daily CS Nades JSON catalog"
+          >
+            {exportingDcn ? 'Exporting DCN...' : 'Export DCN Catalog'}
+          </button>
+          <Link to="/videos" className="ds-btn-ghost no-underline">Capture Queue</Link>
         </>}
-        right={<label className="flex items-center gap-x-8">
-          <span>Find match</span>
-          <input aria-label="Find match" className="rounded-4 border border-gray-400 bg-gray-75 p-8"
-            value={search} onChange={(event) => {
-              setSearch(event.target.value);
-              table.setFuzzySearchText(event.target.value);
-            }} />
-        </label>}
+        end={<div className="flex flex-wrap items-center gap-8">
+          <PreflightStatusPill preflight={preflight} onRefresh={() => void refreshPreflight()} compact />
+          <label className="flex items-center gap-x-8">
+            <span className="text-caption text-gray-700">Find match</span>
+            <input
+              aria-label="Find match"
+              placeholder="Map or demo..."
+              className="rounded-4 border border-gray-400 bg-gray-75 px-10 py-6"
+              value={search}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                table.setFuzzySearchText(event.target.value);
+              }}
+            />
+          </label>
+        </div>}
       />
-      {showImport && <div className="border-b border-gray-300 px-16 py-12">
-        <div className="max-w-[540px]"><DemoImport onQueued={(job) => {
-          setJobs((current) => [job, ...current.filter((item) => item.id !== job.id)]);
-        }} /></div>
-      </div>}
-      {(jobs.length > 0 || queueError) && <section className="border-b border-gray-300 px-16 py-8" aria-label="Import queue">
-        <h2 className="text-body-strong">Import queue</h2>
-        {queueError && <p role="alert" className="mt-4 text-red-500 select-text">Import queue error: {queueError}</p>}
-        {jobs.slice(0, 5).map((job) => <div key={job.id} className="mt-4 flex flex-wrap items-center gap-x-8 gap-y-4 text-gray-700">
-          <span className="break-all" role={job.state === 'failed' ? 'alert' : 'status'}>
-            <span className="text-body-strong">{job.state === 'running' ? 'Analyzing' : job.state === 'completed' ? 'Imported' : job.state === 'failed' ? 'Import failed' : job.state === 'cancelled' ? 'Cancelled' : 'Queued'}</span>
-            {' '}{job.demoPath}{job.recovered ? ' · resumed after restart' : ''}{job.error ? `: ${job.error}` : ''}
+
+      {showImport && (
+        <div className="border-b border-gray-300 bg-gray-75 px-16 py-12">
+          <div className="max-w-[620px]">
+            <DemoImport onQueued={(job) => {
+              setJobs((current) => [job, ...current.filter((item) => item.id !== job.id)]);
+            }} />
+          </div>
+        </div>
+      )}
+
+      {dcnError && (
+        <div role="alert" className="border-b border-red-500/40 bg-red-500/10 px-16 py-8 text-red-400">
+          DCN Catalog export failed: {dcnError}
+        </div>
+      )}
+      {dcnReceipt && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-8 border-b border-green-500/40 bg-green-500/10 px-16 py-8 text-gray-900">
+          <span>
+            <strong>Exported DCN Catalog:</strong> <span className="ds-mono">{dcnReceipt.filename}</span> · {dcnReceipt.entryCount} utility throw(s) across {dcnReceipt.mapCount} map(s).
           </span>
-          {(job.state === 'queued' || job.state === 'running') && <Button isDisabled={cancellingId === job.id}
-            onClick={() => {
-              setCancellingId(job.id);
-              setQueueError('');
-              void cancelImport(job.id).then((updated) => {
-                setJobs((current) => current.map((item) => item.id === updated.id ? updated : item));
-              }).catch((failure) => setQueueError(describe(failure))).finally(() => setCancellingId(null));
-            }}>Cancel import</Button>}
-        </div>)}
-      </section>}
-      <div className="border-b border-gray-300 px-16 py-8">
-        <span className="text-body-strong">Existing DemoStrike library</span>
-        <span className="ml-8 break-all text-gray-700 select-text">{path}</span>
+          <button type="button" onClick={() => setDcnReceipt(null)} className="ds-btn-ghost">Dismiss</button>
+        </div>
+      )}
+
+      {(jobs.length > 0 || queueError) && (
+        <section className="border-b border-gray-300 bg-gray-100/70 px-16 py-8" aria-label="Import queue">
+          <div className="flex items-center justify-between gap-8">
+            <h2 className="text-caption uppercase tracking-wide text-gray-700">Import queue</h2>
+            <span className="ds-mono text-caption text-gray-600">{jobs.length} recent</span>
+          </div>
+          {queueError && <p role="alert" className="mt-4 text-red-500 select-text">Import queue error: {queueError}</p>}
+          {jobs.slice(0, 5).map((job) => (
+            <div key={job.id} className="mt-6 flex flex-wrap items-center gap-x-8 gap-y-4 text-gray-700">
+              <span className="break-all" role={job.state === 'failed' ? 'alert' : 'status'}>
+                <span className={
+                  job.state === 'running'
+                    ? 'ds-pill ds-pill-accent mr-6'
+                    : job.state === 'completed'
+                      ? 'ds-pill ds-pill-ok mr-6'
+                      : job.state === 'failed'
+                        ? 'ds-pill ds-pill-err mr-6'
+                        : 'ds-pill mr-6'
+                }>
+                  {job.state === 'running' ? 'Analyzing' : job.state === 'completed' ? 'Imported' : job.state === 'failed' ? 'Import failed' : job.state === 'cancelled' ? 'Cancelled' : 'Queued'}
+                </span>
+                <span className="ds-mono text-gray-800">{job.demoPath}</span>
+                {job.recovered ? ' · resumed after restart' : ''}{job.error ? `: ${job.error}` : ''}
+              </span>
+              {(job.state === 'queued' || job.state === 'running') && (
+                <Button
+                  isDisabled={cancellingId === job.id}
+                  onClick={() => {
+                    setCancellingId(job.id);
+                    setQueueError('');
+                    void cancelImport(job.id).then((updated) => {
+                      setJobs((current) => current.map((item) => item.id === updated.id ? updated : item));
+                    }).catch((failure) => setQueueError(describe(failure))).finally(() => setCancellingId(null));
+                  }}
+                >
+                  Cancel import
+                </Button>
+              )}
+            </div>
+          ))}
+        </section>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-8 border-b border-gray-300 bg-gray-75 px-16 py-6 text-caption">
+        <div className="flex flex-wrap items-center gap-x-8">
+          <span className="text-body-strong text-gray-900">Existing DemoStrike library</span>
+          <span className="ds-mono break-all text-gray-700 select-text">{path}</span>
+        </div>
+        <span className="ds-mono text-gray-600">Double-click a match to open Overview &amp; Utility</span>
       </div>
+
       {status === 'loading' && <CenteredContent><p role="status">Loading recorded matches.</p></CenteredContent>}
-      {status === 'error' && <CenteredContent><div className="flex max-w-[520px] flex-col items-center gap-y-8 text-center" role="alert">
-        <h1 className="text-subtitle">Could not open this library</h1>
-        <p className="select-text">{error}</p>
-        <Button onClick={() => setRefresh((value) => value + 1)}>Try again</Button>
-      </div></CenteredContent>}
-      {status === 'ready' && matches.length === 0 && <CenteredContent>
-        <p className="text-subtitle">This library has no recorded matches.</p>
-      </CenteredContent>}
+      {status === 'error' && (
+        <CenteredContent>
+          <div className="ds-surface flex max-w-[520px] flex-col items-center gap-y-8 p-24 text-center" role="alert">
+            <h1 className="text-subtitle text-gray-900">Could not open this library</h1>
+            <p className="select-text text-gray-700">{error}</p>
+            <Button onClick={() => setRefresh((value) => value + 1)}>Try again</Button>
+          </div>
+        </CenteredContent>
+      )}
+      {status === 'ready' && matches.length === 0 && (
+        <CenteredContent>
+          <div className="ds-surface flex max-w-[480px] flex-col items-center gap-y-8 p-24 text-center">
+            <p className="text-subtitle text-gray-900">This library has no recorded matches.</p>
+            <p className="text-gray-700">Click Import demo above to parse a CS2 .dem file or entire folder.</p>
+          </div>
+        </CenteredContent>
+      )}
       {status === 'ready' && matches.length > 0 && <Table table={table} />}
-      <div className="flex justify-end border-t border-gray-300 px-16 py-8 text-gray-700">
-        {status === 'ready' ? `${matches.length} recorded ${matches.length === 1 ? 'match' : 'matches'} · Read only` : 'Read only'}
+      <div className="flex items-center justify-between border-t border-gray-300 bg-gray-100 px-16 py-8 text-caption text-gray-700">
+        <span className="ds-mono text-gray-600">DemoStrike Studio · Local SQLite</span>
+        <span className="ds-mono">
+          {status === 'ready' ? `${matches.length} recorded ${matches.length === 1 ? 'match' : 'matches'} · Read only` : 'Read only'}
+        </span>
       </div>
     </>
   );
@@ -204,4 +310,3 @@ export function Matches() {
     setPath('');
   }} />;
 }
-

@@ -1,3 +1,5 @@
+use demostrike::analysis::packed_positions::{decode_grenade_positions, decode_player_positions};
+use demostrike::db::queries::{query_packed_grenade_positions, query_packed_player_positions};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -755,12 +757,48 @@ fn select_projectile_trajectory(
     Some(nearest.trajectory_index)
 }
 
+fn load_packed_projectile_samples(
+    connection: &Connection,
+    match_id: i64,
+    round_number: i64,
+    start_tick: i64,
+    end_tick: i64,
+) -> Result<Vec<ProjectileSample>, LibraryError> {
+    if !has_column(connection, "packed_grenade_positions", "sample_count")? {
+        return Ok(Vec::new());
+    }
+    let tracks = query_packed_grenade_positions(connection, match_id, round_number)
+        .map_err(|error| LibraryError::InvalidSchema(error.to_string()))?;
+    let mut samples = Vec::new();
+    for track in tracks {
+        let points = decode_grenade_positions(&track).map_err(LibraryError::InvalidSchema)?;
+        for point in points {
+            let tick = point[0].round() as i64;
+            if tick < start_tick || tick > end_tick {
+                continue;
+            }
+            samples.push(ProjectileSample {
+                tick,
+                trajectory_index: track.trajectory_index,
+                entity_id: track.entity_id,
+                thrower_steamid: track.thrower_steamid.clone(),
+            });
+        }
+    }
+    samples.sort_by(|a, b| {
+        a.tick
+            .cmp(&b.tick)
+            .then_with(|| a.trajectory_index.cmp(&b.trajectory_index))
+    });
+    Ok(samples)
+}
+
 pub fn get_viewer_round(
     path: &str,
     match_id: i64,
     round_number: i64,
 ) -> Result<ViewerRoundMeta, LibraryError> {
-    get_viewer_round_inner(path, match_id, round_number, true)
+    Ok(get_viewer_round_inner(path, match_id, round_number, true)?.0)
 }
 
 fn get_viewer_round_inner(
@@ -768,7 +806,7 @@ fn get_viewer_round_inner(
     match_id: i64,
     round_number: i64,
     include_utility_links: bool,
-) -> Result<ViewerRoundMeta, LibraryError> {
+) -> Result<(ViewerRoundMeta, Option<i64>), LibraryError> {
     let connection = open_library(path)?;
     let summary = read_matches(&connection)?
         .into_iter()
@@ -790,19 +828,42 @@ fn get_viewer_round_inner(
     let mut bomb_events = Vec::new();
     let mut bomb_events_available = false;
     let mut version = None;
+    let mut has_packed_v2 = false;
     if schema_version >= 10 && has_column(&connection, "matches", "viewer_position_version")? {
         version = connection.query_row(
             "SELECT viewer_position_version FROM matches WHERE id=?1",
             [match_id],
             |row| row.get::<_, Option<i64>>(0),
         )?;
-        if version == Some(1) {
-            player_sample_count = connection.query_row(
-                "SELECT COUNT(*) FROM viewer_player_positions WHERE match_id=?1 AND round_number=?2",
-                params![match_id,round_number], |row| row.get(0))?;
-            grenade_sample_count = connection.query_row(
-                "SELECT COUNT(*) FROM viewer_grenade_positions WHERE match_id=?1 AND round_number=?2",
-                params![match_id,round_number], |row| row.get(0))?;
+        has_packed_v2 = version == Some(2)
+            && schema_version >= 13
+            && has_column(&connection, "packed_player_positions", "sample_count")?;
+        if version == Some(1) || has_packed_v2 {
+            if version == Some(1) {
+                player_sample_count = connection.query_row(
+                    "SELECT COUNT(*) FROM viewer_player_positions WHERE match_id=?1 AND round_number=?2",
+                    params![match_id, round_number],
+                    |row| row.get(0),
+                )?;
+                grenade_sample_count = connection.query_row(
+                    "SELECT COUNT(*) FROM viewer_grenade_positions WHERE match_id=?1 AND round_number=?2",
+                    params![match_id, round_number],
+                    |row| row.get(0),
+                )?;
+            } else {
+                player_sample_count = connection.query_row(
+                    "SELECT COALESCE(SUM(sample_count), 0) FROM packed_player_positions WHERE match_id=?1 AND round_number=?2",
+                    params![match_id, round_number],
+                    |row| row.get(0),
+                )?;
+                if has_column(&connection, "packed_grenade_positions", "sample_count")? {
+                    grenade_sample_count = connection.query_row(
+                        "SELECT COALESCE(SUM(sample_count), 0) FROM packed_grenade_positions WHERE match_id=?1 AND round_number=?2",
+                        params![match_id, round_number],
+                        |row| row.get(0),
+                    )?;
+                }
+            }
             if has_column(&connection, "utility_events", "projectile_entity_id")?
                 && has_column(&connection, "utility_events", "detonate_tick")?
                 && has_column(&connection, "utility_events", "thrower_steamid")?
@@ -838,82 +899,95 @@ fn get_viewer_round_inner(
             if let Some((start, end)) = start_tick.zip(end_tick).filter(|(start, end)| start < end)
             {
                 if include_utility_links && !utility_events.is_empty() && grenade_sample_count > 0 {
-                    let mut query = connection.prepare(
-                        "SELECT tick,trajectory_index,entity_id,thrower_steamid
-                     FROM viewer_grenade_positions
-                     WHERE match_id=?1 AND round_number=?2 AND tick BETWEEN ?3 AND ?4
-                     ORDER BY tick,trajectory_index",
-                    )?;
-                    let samples = query
-                        .query_map(params![match_id, round_number, start, end], |row| {
-                            Ok(ProjectileSample {
-                                tick: row.get(0)?,
-                                trajectory_index: row.get(1)?,
-                                entity_id: row.get(2)?,
-                                thrower_steamid: row.get(3)?,
-                            })
-                        })?
-                        .collect::<Result<Vec<_>, _>>()?;
+                    let samples = if version == Some(1) {
+                        let mut query = connection.prepare(
+                            "SELECT tick,trajectory_index,entity_id,thrower_steamid
+                         FROM viewer_grenade_positions
+                         WHERE match_id=?1 AND round_number=?2 AND tick BETWEEN ?3 AND ?4
+                         ORDER BY tick,trajectory_index",
+                        )?;
+                        query
+                            .query_map(params![match_id, round_number, start, end], |row| {
+                                Ok(ProjectileSample {
+                                    tick: row.get(0)?,
+                                    trajectory_index: row.get(1)?,
+                                    entity_id: row.get(2)?,
+                                    thrower_steamid: row.get(3)?,
+                                })
+                            })?
+                            .collect::<Result<Vec<_>, _>>()?
+                    } else {
+                        load_packed_projectile_samples(
+                            &connection,
+                            match_id,
+                            round_number,
+                            start,
+                            end,
+                        )?
+                    };
                     for event in &mut utility_events {
                         event.observed_trajectory_index =
                             select_projectile_trajectory(event, &samples);
                     }
                 }
             }
-            if schema_version >= 11
-                && has_column(&connection, "matches", "viewer_bomb_version")?
-                && has_column(&connection, "viewer_bomb_events", "kind")?
-            {
-                bomb_events_available = connection.query_row(
-                    "SELECT viewer_bomb_version FROM matches WHERE id=?1",
-                    [match_id],
-                    |row| row.get::<_, Option<i64>>(0),
-                )? == Some(1);
-            }
-            if bomb_events_available {
-                let mut query = connection.prepare(
-                    "SELECT source_index,kind,tick,actor_steamid,actor_name,site_id,x,y,z
-                     FROM viewer_bomb_events WHERE match_id=?1 AND round_number=?2
-                     ORDER BY tick,source_index",
-                )?;
-                bomb_events = query
-                    .query_map(params![match_id, round_number], |row| {
-                        Ok(ViewerBombEvent {
-                            source_index: row.get(0)?,
-                            kind: row.get(1)?,
-                            tick: row.get(2)?,
-                            actor_steamid: row.get(3)?,
-                            actor_name: row.get(4)?,
-                            site_id: row.get(5)?,
-                            x: row.get(6)?,
-                            y: row.get(7)?,
-                            z: row.get(8)?,
-                        })
-                    })?
-                    .collect::<Result<Vec<_>, _>>()?;
-            }
         }
+    }
+    if schema_version >= 11
+        && has_column(&connection, "matches", "viewer_bomb_version")?
+        && has_column(&connection, "viewer_bomb_events", "kind")?
+    {
+        bomb_events_available = connection.query_row(
+            "SELECT viewer_bomb_version FROM matches WHERE id=?1",
+            [match_id],
+            |row| row.get::<_, Option<i64>>(0),
+        )? == Some(1);
+    }
+    if bomb_events_available {
+        let mut query = connection.prepare(
+            "SELECT source_index,kind,tick,actor_steamid,actor_name,site_id,x,y,z
+             FROM viewer_bomb_events WHERE match_id=?1 AND round_number=?2
+             ORDER BY tick,source_index",
+        )?;
+        bomb_events = query
+            .query_map(params![match_id, round_number], |row| {
+                Ok(ViewerBombEvent {
+                    source_index: row.get(0)?,
+                    kind: row.get(1)?,
+                    tick: row.get(2)?,
+                    actor_steamid: row.get(3)?,
+                    actor_name: row.get(4)?,
+                    site_id: row.get(5)?,
+                    x: row.get(6)?,
+                    y: row.get(7)?,
+                    z: row.get(8)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
     }
     let observed_bomb_selection =
         bomb_events_available.then(|| select_observed_bomb_events(&bomb_events));
-    Ok(ViewerRoundMeta {
-        round_number,
-        start_tick,
-        end_tick,
-        tick_rate: summary
-            .tick_rate
-            .filter(|rate| rate.is_finite() && *rate > 0.0),
-        map_name: summary.map_name,
-        positions_available: version == Some(1)
-            && player_sample_count > 0
-            && matches!((start_tick,end_tick), (Some(start),Some(end)) if start < end),
-        player_sample_count,
-        grenade_sample_count,
-        utility_events,
-        bomb_events,
-        bomb_events_available,
-        observed_bomb_selection,
-    })
+    Ok((
+        ViewerRoundMeta {
+            round_number,
+            start_tick,
+            end_tick,
+            tick_rate: summary
+                .tick_rate
+                .filter(|rate| rate.is_finite() && *rate > 0.0),
+            map_name: summary.map_name,
+            positions_available: (version == Some(1) || has_packed_v2)
+                && player_sample_count > 0
+                && matches!((start_tick,end_tick), (Some(start),Some(end)) if start < end),
+            player_sample_count,
+            grenade_sample_count,
+            utility_events,
+            bomb_events,
+            bomb_events_available,
+            observed_bomb_selection,
+        },
+        version,
+    ))
 }
 
 /// Return at most eight seconds at 64 ticks/s per IPC call. Seek and playback
@@ -926,7 +1000,7 @@ pub fn get_viewer_frames(
     start_tick: i64,
     end_tick: i64,
 ) -> Result<ViewerFrameChunk, LibraryError> {
-    let meta = get_viewer_round_inner(path, match_id, round_number, false)?;
+    let (meta, version) = get_viewer_round_inner(path, match_id, round_number, false)?;
     if !meta.positions_available {
         return Err(LibraryError::InvalidRequest(
             "this round has no verified native position stream".into(),
@@ -943,56 +1017,116 @@ pub fn get_viewer_frames(
     }
     let connection = open_library(path)?;
     let mut players = Vec::new();
-    let mut query = connection.prepare(
-        "SELECT tick,steamid,name,side,x,y,z,is_alive,health,yaw
-        FROM viewer_player_positions WHERE match_id=?1 AND round_number=?2
-        AND tick BETWEEN ?3 AND ?4 ORDER BY tick,steamid",
-    )?;
-    let rows = query.query_map(
-        params![match_id, round_number, start_tick, end_tick],
-        |row| {
-            let is_alive: Option<i64> = row.get(7)?;
-            Ok(ViewerPlayerFrame {
-                tick: row.get(0)?,
-                steamid: row.get(1)?,
-                name: row.get(2)?,
-                side: row.get(3)?,
-                x: row.get(4)?,
-                y: row.get(5)?,
-                z: row.get(6)?,
-                is_alive: is_alive.map(|value| value != 0),
-                health: row.get(8)?,
-                yaw: row.get(9)?,
-            })
-        },
-    )?;
-    for row in rows {
-        players.push(row?);
-    }
     let mut grenades = Vec::new();
-    let mut query = connection.prepare(
-        "SELECT tick,trajectory_index,entity_id,grenade_type,
-        thrower_steamid,x,y,z FROM viewer_grenade_positions
-        WHERE match_id=?1 AND round_number=?2 AND tick BETWEEN ?3 AND ?4
-        ORDER BY tick,trajectory_index",
-    )?;
-    let rows = query.query_map(
-        params![match_id, round_number, start_tick, end_tick],
-        |row| {
-            Ok(ViewerGrenadeFrame {
-                tick: row.get(0)?,
-                trajectory_index: row.get(1)?,
-                entity_id: row.get(2)?,
-                grenade_type: row.get(3)?,
-                thrower_steamid: row.get(4)?,
-                x: row.get(5)?,
-                y: row.get(6)?,
-                z: row.get(7)?,
-            })
-        },
-    )?;
-    for row in rows {
-        grenades.push(row?);
+    if version == Some(2) {
+        let player_tracks = query_packed_player_positions(&connection, match_id, round_number)
+            .map_err(|error| LibraryError::InvalidSchema(error.to_string()))?;
+        for track in player_tracks {
+            let decoded = decode_player_positions(&track).map_err(LibraryError::InvalidSchema)?;
+            for pos in decoded {
+                let (Some(tick), Some(x), Some(y), Some(z)) = (pos.tick, pos.x, pos.y, pos.z)
+                else {
+                    continue;
+                };
+                if tick < start_tick || tick > end_tick {
+                    continue;
+                }
+                players.push(ViewerPlayerFrame {
+                    tick,
+                    steamid: pos.steamid.unwrap_or_else(|| track.steamid.clone()),
+                    name: pos.name.unwrap_or_else(|| track.name.clone()),
+                    side: pos.team,
+                    x,
+                    y,
+                    z,
+                    is_alive: pos.is_alive,
+                    health: pos.health,
+                    yaw: pos.yaw,
+                });
+            }
+        }
+        players.sort_by(|a, b| a.tick.cmp(&b.tick).then_with(|| a.steamid.cmp(&b.steamid)));
+        if has_column(&connection, "packed_grenade_positions", "sample_count")? {
+            let grenade_tracks =
+                query_packed_grenade_positions(&connection, match_id, round_number)
+                    .map_err(|error| LibraryError::InvalidSchema(error.to_string()))?;
+            for track in grenade_tracks {
+                let points =
+                    decode_grenade_positions(&track).map_err(LibraryError::InvalidSchema)?;
+                for point in points {
+                    let tick = point[0].round() as i64;
+                    if tick < start_tick || tick > end_tick {
+                        continue;
+                    }
+                    grenades.push(ViewerGrenadeFrame {
+                        tick,
+                        trajectory_index: track.trajectory_index,
+                        entity_id: track.entity_id,
+                        grenade_type: track.grenade_type.clone(),
+                        thrower_steamid: track.thrower_steamid.clone(),
+                        x: point[1],
+                        y: point[2],
+                        z: point[3],
+                    });
+                }
+            }
+            grenades.sort_by(|a, b| {
+                a.tick
+                    .cmp(&b.tick)
+                    .then_with(|| a.trajectory_index.cmp(&b.trajectory_index))
+            });
+        }
+    } else {
+        let mut query = connection.prepare(
+            "SELECT tick,steamid,name,side,x,y,z,is_alive,health,yaw
+            FROM viewer_player_positions WHERE match_id=?1 AND round_number=?2
+            AND tick BETWEEN ?3 AND ?4 ORDER BY tick,steamid",
+        )?;
+        let rows = query.query_map(
+            params![match_id, round_number, start_tick, end_tick],
+            |row| {
+                let is_alive: Option<i64> = row.get(7)?;
+                Ok(ViewerPlayerFrame {
+                    tick: row.get(0)?,
+                    steamid: row.get(1)?,
+                    name: row.get(2)?,
+                    side: row.get(3)?,
+                    x: row.get(4)?,
+                    y: row.get(5)?,
+                    z: row.get(6)?,
+                    is_alive: is_alive.map(|value| value != 0),
+                    health: row.get(8)?,
+                    yaw: row.get(9)?,
+                })
+            },
+        )?;
+        for row in rows {
+            players.push(row?);
+        }
+        let mut query = connection.prepare(
+            "SELECT tick,trajectory_index,entity_id,grenade_type,
+            thrower_steamid,x,y,z FROM viewer_grenade_positions
+            WHERE match_id=?1 AND round_number=?2 AND tick BETWEEN ?3 AND ?4
+            ORDER BY tick,trajectory_index",
+        )?;
+        let rows = query.query_map(
+            params![match_id, round_number, start_tick, end_tick],
+            |row| {
+                Ok(ViewerGrenadeFrame {
+                    tick: row.get(0)?,
+                    trajectory_index: row.get(1)?,
+                    entity_id: row.get(2)?,
+                    grenade_type: row.get(3)?,
+                    thrower_steamid: row.get(4)?,
+                    x: row.get(5)?,
+                    y: row.get(6)?,
+                    z: row.get(7)?,
+                })
+            },
+        )?;
+        for row in rows {
+            grenades.push(row?);
+        }
     }
     Ok(ViewerFrameChunk {
         start_tick,

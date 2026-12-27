@@ -6,6 +6,7 @@
   "lane": "bucket_a",
   "upstream": "https://github.com/akiver/cs-demo-manager",
   "upstream_commit": "5f394d4d628b967ea106fbb08f74108e34aa7c08",
+  "version": "0.3.0",
   "stack": "tauri-2-react-rust-sqlite-hlae",
   "binary_name": "DemoStrike.exe",
   "cli_binary_name": "demostrike-cli.exe",

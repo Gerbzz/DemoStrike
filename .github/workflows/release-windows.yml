@@ -54,11 +54,12 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Enable Corepack pnpm
+      - name: Install pinned upstream pnpm
         shell: pwsh
         run: |
-          corepack enable
-          corepack prepare pnpm@10.28.2 --activate
+          $ErrorActionPreference = 'Stop'
+          npm install --global pnpm@12.6.0 --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw "pnpm install failed ($LASTEXITCODE)" }
 
       - name: Resolve release metadata
         id: meta
@@ -83,10 +84,17 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Push-Location rust-candidate/upstream/cs-demo-manager
           pnpm install --frozen-lockfile --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { throw "pnpm install failed ($LASTEXITCODE)" }
           .\node_modules\.bin\vp.cmd build --config ..\..\ported\vite.config.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Ported CSDM Vite build failed ($LASTEXITCODE)" }
           node ..\..\tests\check-ported-bundle.cjs
+          if ($LASTEXITCODE -ne 0) { throw "Trap T-43 ported bundle gate failed ($LASTEXITCODE)" }
           Pop-Location
           node rust-candidate/tests/settings-merge.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw "settings-merge test failed ($LASTEXITCODE)" }
+          if (-not (Test-Path "rust-candidate/ported/dist/index.html")) {
+            throw "Missing rust-candidate/ported/dist/index.html after frontend build"
+          }
 
       - name: Run DemoStrike Rust tests & scheduler parity
         shell: pwsh
@@ -103,11 +111,18 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path "rust-candidate/ported/dist/index.html")) {
+            throw "Missing rust-candidate/ported/dist/index.html; frontend must be built before Tauri release compilation"
+          }
           cargo build --locked --release --target x86_64-pc-windows-msvc --bin demostrike-cli
-          cargo build --locked --release --target x86_64-pc-windows-msvc --manifest-path rust-candidate/src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "demostrike-cli release build failed ($LASTEXITCODE)" }
+          cargo build --locked --release --target x86_64-pc-windows-msvc --manifest-path rust-candidate/src-tauri/Cargo.toml --features custom-protocol
+          if ($LASTEXITCODE -ne 0) { throw "DemoStrike Tauri release build failed ($LASTEXITCODE)" }
 
       - name: Stage Windows release binaries
         shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
           $dist = Join-Path $PWD "dist"
@@ -127,8 +142,41 @@ jobs:
           if (Test-Path "README.md") { Copy-Item "README.md" (Join-Path $stage "README.md") -Force }
           if (Test-Path "LICENSE") { Copy-Item "LICENSE" (Join-Path $stage "LICENSE") -Force }
 
-          & (Join-Path $stage "demostrike-cli.exe") --help | Out-Null
+          $stagedGui = Join-Path $stage "DemoStrike.exe"
+          $stagedCli = Join-Path $stage "demostrike-cli.exe"
+          & $stagedCli --help | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "demostrike-cli.exe --help failed" }
+
+          # Verify custom-protocol embedded frontend assets (never devUrl 127.0.0.1:1420)
+          node -e "
+            const fs = require('node:fs');
+            const bin = fs.readFileSync(process.argv[1]);
+            if (!bin.includes(Buffer.from('http://tauri.localhost/'))) {
+              throw new Error('DemoStrike.exe missing http://tauri.localhost/ (custom-protocol not enabled)');
+            }
+            if (!bin.includes(Buffer.from('swap-manifest.json'))) {
+              throw new Error('DemoStrike.exe missing embedded ported/dist assets (swap-manifest.json not found)');
+            }
+            console.log('PASS: DemoStrike.exe embeds custom-protocol frontend assets (http://tauri.localhost/)');
+          " $stagedGui
+          if ($LASTEXITCODE -ne 0) { throw "DemoStrike.exe embedded frontend verification failed" }
+
+          # Verify v2 instant-recognition smoke-grenade PE icon resource (group 32512)
+          python tools/verify_geometric_identity.py `
+            --svg assets/branding/DemoStrike-logo.svg `
+            --png assets/branding/platform/DemoStrike.png `
+            --ico rust-candidate/src-tauri/icons/demostrike-approved.ico `
+            --original assets/branding/DemoStrike.png `
+            --original-sha256 9f0506788d86dec1f4cafa6359db7caa7153060f7022d137bb1ab17dcb3a1a02 `
+            --exe $stagedGui `
+            --group-id 32512
+          if ($LASTEXITCODE -ne 0) { throw "DemoStrike.exe PE icon identity verification failed" }
+
+          $verInfo = (Get-Item $stagedGui).VersionInfo
+          Write-Host "Verified PE metadata: ProductName=$($verInfo.ProductName) FileVersion=$($verInfo.FileVersion) ProductVersion=$($verInfo.ProductVersion)"
+          if ($verInfo.ProductVersion -ne $env:RELEASE_VERSION) {
+            throw "DemoStrike.exe PE ProductVersion ($($verInfo.ProductVersion)) != release version ($($env:RELEASE_VERSION)); PWDS-Strike-Launcher will reject mismatched portable installs."
+          }
 
       - name: Check Windows signing configuration
         id: sign_cfg

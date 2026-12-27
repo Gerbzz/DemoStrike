@@ -321,7 +321,7 @@ async function main() {
     await captureAppOnly(page, utilityShot);
     const radarPath = process.env.CSDM_PUBLIC_RADAR_PATH;
     assert.ok(radarPath && fs.existsSync(radarPath), 'Pinned test radar was not downloaded');
-    await page.getByRole('link', { name: 'Finder' }).click();
+    await page.getByRole('link', { name: 'Finder', exact: true }).click();
     await page.getByRole('heading', { name: 'Grenade finder' }).waitFor({ timeout: 30000 });
     await page.waitForFunction(() => document.querySelector('[data-finder-count]')?.getAttribute('data-finder-count') === '150',
       null, { timeout: 30000 });
@@ -447,7 +447,7 @@ async function main() {
     await captureAppOnly(page, finderViewerShot);
     // The pinned CSDM Viewer2D canvas, playback bar, rounds bar and drawing
     // hooks receive bounded native frame chunks through the Tauri adapter.
-    await page.getByRole('link', { name: '2D Viewer' }).click();
+    await page.getByRole('link', { name: '2D Viewer', exact: true }).click();
     await page.getByRole('heading', { name: /2D Viewer - Round 1/ }).waitFor({ timeout: 60000 });
     await page.locator('[data-original-csdm-viewer="true"]').waitFor({ timeout: 60000 });
     await page.getByLabel('Choose local radar PNG').setInputFiles(radarPath);
@@ -672,17 +672,17 @@ async function main() {
     // Exercise failure recovery in the same native window. Neither attempt
     // may replace or duplicate the successfully imported match.
     await page.evaluate(() => { location.hash = '#/matches'; });
-    await page.getByRole('button', { name: 'Import demo' }).click();
+    await page.getByRole('button', { name: 'Import demo', exact: true }).click();
     const importPath = page.getByRole('textbox', { name: 'Import a CS2 demo' });
     await importPath.fill(demoPath);
-    await page.getByRole('button', { name: 'Import demo' }).last().click();
+    await page.getByRole('button', { name: 'Import demo', exact: true }).last().click();
     await page.getByRole('alert').filter({ hasText: 'already imported' }).waitFor({ timeout: 30000 });
     const duplicateShot = path.join(outputDir, 'duplicate-demo-error.png');
     await captureAppOnly(page, duplicateShot);
     const corruptPath = path.join(outputDir, 'invalid-demo.dem');
     fs.writeFileSync(corruptPath, 'not a valid CS2 demo');
     await importPath.fill(corruptPath);
-    await page.getByRole('button', { name: 'Import demo' }).last().click();
+    await page.getByRole('button', { name: 'Import demo', exact: true }).last().click();
     await page.getByRole('alert').filter({ hasText: 'not a CS2 PBDEMS2 demo' }).waitFor({ timeout: 30000 });
     const invalidShot = path.join(outputDir, 'invalid-demo-error.png');
     await captureAppOnly(page, invalidShot);

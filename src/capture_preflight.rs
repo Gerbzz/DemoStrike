@@ -43,7 +43,8 @@ pub const D2_MAX_PROTOCOL: i32 = 14_141;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CaptureTools {
     pub cs2_exe: PathBuf,
     pub hlae_exe: PathBuf,
@@ -1089,8 +1090,9 @@ pub struct PreflightOptions {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CapturePreflight {
-    pub event_id: i64,
-    pub demo_sha256: String,
+    /// Both are absent for a tools-only diagnostic before a throw is selected.
+    pub event_id: Option<i64>,
+    pub demo_sha256: Option<String>,
     pub cs2_patch_version: Option<String>,
     pub hlae_version: Option<String>,
     pub ffmpeg_version: Option<String>,
@@ -1226,7 +1228,17 @@ pub fn preflight_capture_with_options(
         &fs::read(request_path).map_err(|e| format!("cannot read capture request: {e}"))?,
     )
     .map_err(|e| format!("invalid capture request: {e}"))?;
-    if !is_supported_capture_request_version(request.version) {
+    inspect_capture_runtime(Some(&request), tools, options)
+}
+
+/// Run the same read-only checks from the desktop and the file-based runner.
+/// A runtime inspection without a request never certifies a particular demo.
+pub fn inspect_capture_runtime(
+    request: Option<&CaptureRequest>,
+    tools: &CaptureTools,
+    options: &PreflightOptions,
+) -> Result<CapturePreflight, String> {
+    if let Some(request) = request.filter(|r| !is_supported_capture_request_version(r.version)) {
         return Err(format!(
             "unsupported capture request version {}",
             request.version
@@ -1248,13 +1260,12 @@ pub fn preflight_capture_with_options(
     }
 
     // 2. Demo source hash verification.
-    let mut demo_readable = false;
-    match hash_source(&request.demo_path) {
-        Ok((hash, bytes)) if hash == request.demo_sha256 && bytes == request.demo_bytes => {
-            demo_readable = true;
+    if let Some(request) = request {
+        match hash_source(&request.demo_path) {
+            Ok((hash, bytes)) if hash == request.demo_sha256 && bytes == request.demo_bytes => {}
+            Ok(_) => issues.push("source demo differs from the saved request".into()),
+            Err(error) => issues.push(error),
         }
-        Ok(_) => issues.push("source demo differs from the saved request".into()),
-        Err(error) => issues.push(error),
     }
 
     // 3. Tool executable presence.
@@ -1382,14 +1393,20 @@ pub fn preflight_capture_with_options(
         }
     }
 
+    // Never execute an unrelated binary named by a broken HLAE registration.
     let ffmpeg_probe_target = ffmpeg_ini_target
         .as_deref()
-        .filter(|p| p.is_file())
-        .or_else(|| {
-            tools
-                .ffmpeg_exe
-                .is_file()
-                .then_some(tools.ffmpeg_exe.as_path())
+        .into_iter()
+        .chain([tools.ffmpeg_exe.as_path()])
+        .find(|path| {
+            path.is_file()
+                && path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|name| {
+                        name.eq_ignore_ascii_case("ffmpeg.exe")
+                            || name.eq_ignore_ascii_case("ffmpeg")
+                    })
         });
 
     let ffmpeg_version = if let Some(override_ver) = &options.ffmpeg_version_override {
@@ -1420,7 +1437,7 @@ pub fn preflight_capture_with_options(
     let mut demo_compatibility_tier = None;
     let mut demo_requires_supervised_test = false;
 
-    if demo_readable || request.demo_path.is_file() {
+    if let Some(request) = request.filter(|r| r.demo_path.is_file()) {
         match read_demo_header_protocol(&request.demo_path) {
             Ok(header) => {
                 demo_network_protocol = Some(header.network_protocol);
@@ -1446,21 +1463,23 @@ pub fn preflight_capture_with_options(
     }
 
     // 9. Running CS2 / HLAE conflict check.
-    let no_conflicting_game_or_hlae_process = match options.process_clear_override {
-        Some(clear) => clear,
-        None => match conflicts() {
-            Ok(clear) => clear,
-            Err(error) => {
-                issues.push(error);
-                false
-            }
-        },
+    let no_conflicting_game_or_hlae_process = match options
+        .process_clear_override
+        .map(Ok)
+        .unwrap_or_else(conflicts)
+    {
+        Ok(true) => true,
+        Ok(false) => {
+            issues.push(
+                "CS2 or HLAE is already running; reconcile its owner before another capture".into(),
+            );
+            false
+        }
+        Err(error) => {
+            issues.push(error);
+            false
+        }
     };
-    if !no_conflicting_game_or_hlae_process {
-        issues.push(
-            "CS2 or HLAE is already running; reconcile its owner before another capture".into(),
-        );
-    }
 
     // 10. Read-only FACEIT Anti-Cheat service/driver check (Trap T-50).
     let faceit_status = options
@@ -1470,8 +1489,8 @@ pub fn preflight_capture_with_options(
     evaluate_faceit_status(&faceit_status, &mut issues, &mut warnings);
 
     Ok(CapturePreflight {
-        event_id: request.event_id,
-        demo_sha256: request.demo_sha256,
+        event_id: request.map(|r| r.event_id),
+        demo_sha256: request.map(|r| r.demo_sha256.clone()),
         cs2_patch_version,
         hlae_version,
         ffmpeg_version,

@@ -274,6 +274,8 @@ async function main() {
     const utilityScreenshot = path.join(outputDir, 'ported-match-utility.png');
     await page.screenshot({ path: utilityScreenshot, animations: 'disabled' });
     await page.evaluate(() => { location.hash = '#/matches/local-101/heatmap'; });
+    await page.getByRole('heading', { name: 'Match heatmap' }).waitFor({ timeout: 20000 });
+    await page.evaluate(() => { location.hash = '#/matches/local-101/video'; });
     await page.getByRole('heading', { name: 'This match analysis is still being ported' }).waitFor({ timeout: 20000 });
     const unsupportedScreenshot = path.join(outputDir, 'ported-match-unsupported.png');
     await page.screenshot({ path: unsupportedScreenshot, animations: 'disabled' });

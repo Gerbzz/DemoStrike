@@ -1786,6 +1786,12 @@ pub fn export_dcn_handoff(request: &DcnHandoffRequest) -> AppResult<DcnHandoffRe
     let mut match_meta: BTreeMap<i64, (String, String, String, u32, String)> = BTreeMap::new();
 
     for spec in &request.matches {
+        if match_meta.contains_key(&spec.match_id) {
+            return Err(AppError::Invalid(format!(
+                "match {} selected twice",
+                spec.match_id
+            )));
+        }
         if spec.match_id < MIN_NEW_MATCH_ID {
             return Err(AppError::Invalid(format!(
                 "match {} is below the DemoStrike ID floor {MIN_NEW_MATCH_ID} (ADR-6 / Trap T-11)",
@@ -1807,7 +1813,14 @@ pub fn export_dcn_handoff(request: &DcnHandoffRequest) -> AppResult<DcnHandoffRe
         let map_id = normalize_map_id(&map_name);
         let canonical_file =
             canonical_demo_file_name(&spec.team_a, &spec.team_b, spec.map_order, &map_id)?;
-        let parsed = parse_canonical_file_name(&canonical_file).expect("canonical filename parses");
+        let parsed = parse_canonical_file_name(&canonical_file).ok_or_else(|| {
+            AppError::Invalid(format!("invalid canonical filename: {canonical_file}"))
+        })?;
+        if canonical_names.values().any(|name| name == &canonical_file) {
+            return Err(AppError::Invalid(format!(
+                "duplicate canonical match filename: {canonical_file}"
+            )));
+        }
         let display_name = format!("{} vs {}", spec.team_a.trim(), spec.team_b.trim());
         canonical_names.insert(spec.match_id, canonical_file);
         match_meta.insert(

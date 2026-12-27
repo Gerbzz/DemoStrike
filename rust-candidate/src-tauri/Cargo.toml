@@ -1,10 +1,11 @@
 [package]
 name = "demostrike-rust-candidate"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 publish = false
 
 [features]
+custom-protocol = ["tauri/custom-protocol"]
 synthetic-import-smoke = []
 
 [lib]

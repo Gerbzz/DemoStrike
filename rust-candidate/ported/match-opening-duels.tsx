@@ -379,7 +379,7 @@ export function OpeningDuelsMapLoader() {
                     key={d.roundNumber}
                     type="button"
                     onClick={() => setSelectedRound(d.roundNumber)}
-                    className={`flex w-full flex-col gap-2 border-b border-gray-300 p-8 text-left hover:bg-gray-100 ${selected?.roundNumber === d.roundNumber ? 'bg-blue-100' : ''}`}
+                    className={`flex w-full flex-col gap-2 border-b border-gray-300 p-8 text-left hover:bg-gray-200 ${selected?.roundNumber === d.roundNumber ? 'border-l-2 border-l-orange-500 bg-orange-500/15' : ''}`}
                   >
                     <span className="text-body-strong">Round {d.roundNumber} · {d.kill.weaponName}</span>
                     <span className="text-small text-gray-700">

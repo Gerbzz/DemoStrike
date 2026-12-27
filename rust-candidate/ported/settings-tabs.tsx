@@ -7,7 +7,7 @@ import { SettingsCategory } from '../upstream/cs-demo-manager/src/ui/settings/se
 // Integrations tabs while keeping all local offline settings categories intact.
 export function SettingsTabs() {
   return (
-    <div className="flex h-full flex-col overflow-y-auto border-r border-r-gray-300 bg-gray-50 p-16">
+    <div className="flex h-full flex-col overflow-y-auto border-r border-r-gray-300 bg-gray-100 p-16">
       <CloseSettingsButton />
       <SettingsCategoryButton category={SettingsCategory.UI}>UI</SettingsCategoryButton>
       <SettingsCategoryButton category={SettingsCategory.Folders}>Folders</SettingsCategoryButton>

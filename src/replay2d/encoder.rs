@@ -23,7 +23,9 @@ pub fn default_ffmpeg_path() -> PathBuf {
 /// a BT.709 H.264 MP4 matching ADR-3 (`dsEdit1080p60` parameters).
 pub fn build_ffmpeg_args(width: u32, height: u32, fps: u32, output_path: &Path) -> Vec<OsString> {
     vec![
-        OsString::from("-y"),
+        OsString::from("-n"),
+        OsString::from("-loglevel"),
+        OsString::from("error"),
         OsString::from("-f"),
         OsString::from("rawvideo"),
         OsString::from("-pixel_format"),
@@ -56,7 +58,7 @@ pub fn build_ffmpeg_args(width: u32, height: u32, fps: u32, output_path: &Path) 
 
 /// Encodes a sequence of raw RGBA frames (`width * height * 4` bytes each) into
 /// `output_path` using external `ffmpeg_path`. Returns the encoded frame count.
-pub fn encode_rgba_frames<'a, I>(
+pub fn encode_rgba_frames<I, B>(
     ffmpeg_path: &Path,
     output_path: &Path,
     width: u32,
@@ -65,7 +67,8 @@ pub fn encode_rgba_frames<'a, I>(
     frames: I,
 ) -> AppResult<u64>
 where
-    I: IntoIterator<Item = AppResult<&'a [u8]>>,
+    I: IntoIterator<Item = AppResult<B>>,
+    B: AsRef<[u8]>,
 {
     if width == 0 || height == 0 || fps == 0 {
         return Err(AppError::Invalid(
@@ -101,6 +104,36 @@ where
         .stdin
         .take()
         .ok_or_else(|| AppError::Render("failed to open ffmpeg stdin pipe".into()))?;
+    // Drain diagnostics while feeding raw frames. A full stderr pipe can
+    // otherwise block FFmpeg and leave the entire radar queue waiting.
+    let mut stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| AppError::Render("failed to open ffmpeg diagnostics".into()))?;
+    let diagnostics = std::thread::Builder::new()
+        .name("radar-ffmpeg".into())
+        .spawn(move || {
+            let mut tail = Vec::new();
+            let mut chunk = [0u8; 8192];
+            while let Ok(n) = stderr.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                tail.extend_from_slice(&chunk[..n]);
+                if tail.len() > 32768 {
+                    tail.drain(..tail.len() - 32768);
+                }
+            }
+            tail
+        });
+    let diagnostics = match diagnostics {
+        Ok(reader) => reader,
+        Err(error) => {
+            drop(stdin);
+            let _ = child.wait();
+            return Err(error.into());
+        }
+    };
 
     let mut frame_count = 0_u64;
     let mut write_err: Option<AppError> = None;
@@ -113,6 +146,7 @@ where
                 break;
             }
         };
+        let frame = frame.as_ref();
         if frame.len() != expected_bytes {
             write_err = Some(AppError::Invalid(format!(
                 "RGBA frame {frame_count} has {} bytes, expected {expected_bytes}",
@@ -132,11 +166,10 @@ where
     // Close stdin so ffmpeg flushes and exits.
     drop(stdin);
 
-    let mut stderr_buf = Vec::new();
-    if let Some(mut stderr) = child.stderr.take() {
-        let _ = stderr.read_to_end(&mut stderr_buf);
-    }
     let status = child.wait()?;
+    let stderr_buf = diagnostics
+        .join()
+        .map_err(|_| AppError::Render("ffmpeg diagnostics reader stopped".into()))?;
 
     if let Some(err) = write_err {
         return Err(err);
