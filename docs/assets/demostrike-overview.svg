@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="154" viewBox="0 0 960 154" role="img" aria-labelledby="title desc">
+  <title id="title">Three core DemoStrike workflows</title>
+  <desc id="desc">Parse CS2 demos into local SQLite, track grenade utility and combat rounds, and stage 3-take HLAE captures for FilmStrike.</desc>
+  <defs>
+    <linearGradient id="base" x2="1" y2=".35">
+      <stop stop-color="#15141c"/>
+      <stop offset=".55" stop-color="#10131d"/>
+      <stop offset="1" stop-color="#0e131c"/>
+    </linearGradient>
+    <radialGradient id="ember">
+      <stop stop-color="#EA580C" stop-opacity=".34"/>
+      <stop offset="1" stop-color="#EA580C" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="blue">
+      <stop stop-color="#55beff" stop-opacity=".24"/>
+      <stop offset="1" stop-color="#55beff" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="edge"><rect x="1" y="1" width="958" height="152" rx="22"/></clipPath>
+  </defs>
+  <g clip-path="url(#edge)">
+    <path fill="url(#base)" d="M0 0h960v154H0z"/>
+    <ellipse fill="url(#ember)" cx="160" cy="44" rx="186" ry="112"/>
+    <ellipse fill="url(#blue)" cx="480" cy="40" rx="180" ry="118"/>
+    <ellipse fill="url(#ember)" cx="800" cy="42" rx="164" ry="110"/>
+    <path fill="none" stroke="#fff" stroke-opacity=".17" d="M320 38v78m320-78v78"/>
+    <g fill="none" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
+      <!-- Pillar 1: Parse Demos (SQLite / demo stack + scan line) -->
+      <g stroke="#FB923C">
+        <ellipse cx="160" cy="36" rx="24" ry="8"/>
+        <path d="M136 36v26c0 4.4 10.7 8 24 8s24-3.6 24-8V36"/>
+        <path d="M136 49c0 4.4 10.7 8 24 8s24-3.6 24-8"/>
+      </g>
+      <!-- Pillar 2: Track Utility (trajectory arc + landing target) -->
+      <g stroke="#8ed7ff">
+        <path d="M446 72c12-30 30-42 50-30 6 4 11 10 15 17"/>
+        <circle cx="446" cy="72" r="4" fill="#8ed7ff"/>
+        <circle cx="513" cy="65" r="10"/>
+        <circle cx="513" cy="65" r="3" fill="#8ed7ff"/>
+      </g>
+      <!-- Pillar 3: Capture & Edit (3-track timeline frame + playhead) -->
+      <g stroke="#FB923C">
+        <rect x="766" y="30" width="68" height="46" rx="9"/>
+        <path d="M776 44h24m-24 10h42m-42 10h32"/>
+        <path d="M812 27v52" stroke="#FDBA74" stroke-width="2.6"/>
+      </g>
+    </g>
+    <g text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="27" font-weight="600" fill="#fffaf3">
+      <text x="160" y="122">Parse Demos</text>
+      <text x="480" y="122">Track Utility</text>
+      <text x="800" y="122">Capture &amp; Edit</text>
+    </g>
+  </g>
+  <rect x="1" y="1" width="958" height="152" rx="22" stroke="#424858" stroke-width="2" fill="none"/>
+</svg>
