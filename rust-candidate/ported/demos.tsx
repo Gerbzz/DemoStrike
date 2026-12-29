@@ -3,6 +3,8 @@ import { Link } from 'react-router';
 import { CenteredContent } from 'csdm/ui/components/content';
 import type { ImportJob } from './demo-import';
 import { IconFolder, IconRefresh, IconUpload } from './ds-icons';
+import { libraryPathKey } from './match-data';
+import { manualLibraryChangeKey } from './matches-table';
 
 type DemoFile = { name: string; path: string; sizeBytes: number; modifiedAt: number | null };
 type Native = { invoke: <T>(command: string, args?: Record<string, unknown>) => Promise<T> };
@@ -72,6 +74,10 @@ export function Demos() {
     setQueuedPaths((prev) => ({ ...prev, [file.path]: 'queueing' }));
     try {
       const job = await invoke<ImportJob>('csdm_enqueue_demo', { demoPath: file.path });
+      localStorage.removeItem(manualLibraryChangeKey);
+      if (job.receipt?.path) {
+        localStorage.setItem(libraryPathKey, job.receipt.path);
+      }
       setQueuedPaths((prev) => ({ ...prev, [file.path]: job.state }));
       setImportNotice(`Queued ${file.name} (Import Job #${job.id}).`);
     } catch (failure) {
@@ -89,6 +95,10 @@ export function Demos() {
     try {
       for (const file of visible) {
         const job = await invoke<ImportJob>('csdm_enqueue_demo', { demoPath: file.path });
+        localStorage.removeItem(manualLibraryChangeKey);
+        if (job.receipt?.path) {
+          localStorage.setItem(libraryPathKey, job.receipt.path);
+        }
         setQueuedPaths((prev) => ({ ...prev, [file.path]: job.state }));
         count += 1;
       }
@@ -165,7 +175,13 @@ export function Demos() {
           <span>{importNotice}</span>
           <div className="flex items-center gap-12">
             <Link to="/analyses" className="ds-link">View Import Queue</Link>
-            <Link to="/matches" className="ds-link">Open Matches</Link>
+            <Link
+              to="/matches"
+              onClick={() => localStorage.removeItem(manualLibraryChangeKey)}
+              className="ds-link"
+            >
+              Open Matches
+            </Link>
           </div>
         </div>
       )}

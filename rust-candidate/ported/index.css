@@ -688,3 +688,8 @@ a[aria-current='page'].min-w-fit::after {
   border-radius: 2px 2px 0 0;
   background-color: var(--ds-accent);
 }
+
+/* Keep wrapped heatmap action controls vertically separated when an export receipt banner expands */
+.flex.flex-wrap.gap-x-8 {
+  row-gap: 8px;
+}

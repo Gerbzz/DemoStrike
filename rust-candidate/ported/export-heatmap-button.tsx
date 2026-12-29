@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { useHeatmapContext } from 'csdm/ui/components/heatmap/heatmap-context';
 import { useShowToast } from 'csdm/ui/components/toasts/use-show-toast';
 import { describe, invoke } from './match-data';
 import { IconDownload, IconExternal } from './ds-icons';
@@ -51,8 +52,18 @@ function cropCanvasSafely(canvas: HTMLCanvasElement): HTMLCanvasElement {
 function buildHeatmapBase64(): string {
   const radarCanvas = document.getElementById('radar-canvas') as HTMLCanvasElement | null;
   const heatmapCanvas = document.getElementById('heatmap-canvas') as HTMLCanvasElement | null;
-  const width = radarCanvas?.width || heatmapCanvas?.width || 1024;
-  const height = radarCanvas?.height || heatmapCanvas?.height || 1024;
+  const hasRadar = Boolean(radarCanvas && radarCanvas.width > 0 && radarCanvas.height > 0);
+  const hasHeatmap = Boolean(heatmapCanvas && heatmapCanvas.width > 0 && heatmapCanvas.height > 0);
+
+  if (!hasRadar && !hasHeatmap) {
+    throw new Error('No heatmap canvas is available for the current filters.');
+  }
+
+  // heatmap.tsx already composites #heatmap-canvas onto #radar-canvas.
+  // Draw #radar-canvas alone when present so thermal alpha is never doubled.
+  const sourceCanvas = hasRadar ? radarCanvas! : heatmapCanvas!;
+  const width = sourceCanvas.width;
+  const height = sourceCanvas.height;
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -63,24 +74,28 @@ function buildHeatmapBase64(): string {
   }
   context.fillStyle = '#0c0f16';
   context.fillRect(0, 0, width, height);
-  if (radarCanvas && radarCanvas.width > 0 && radarCanvas.height > 0) {
-    context.drawImage(radarCanvas, 0, 0);
-  }
-  if (heatmapCanvas && heatmapCanvas.width > 0 && heatmapCanvas.height > 0) {
-    context.drawImage(heatmapCanvas, 0, 0);
-  }
+  context.drawImage(sourceCanvas, 0, 0);
 
   const finalCanvas = cropCanvasSafely(canvas);
   return finalCanvas.toDataURL('image/png').replace(/^data:image\/png;base64,/, '');
 }
 
 export function ExportHeatmapButton() {
+  const { points } = useHeatmapContext();
   const showToast = useShowToast();
   const [busy, setBusy] = useState(false);
   const [savedPath, setSavedPath] = useState('');
   const [error, setError] = useState('');
+  const noPoints = points.length === 0;
+  const disabled = busy || noPoints;
+
+  useEffect(() => {
+    setError('');
+    setSavedPath('');
+  }, [points]);
 
   const exportDirect = async () => {
+    if (disabled) return;
     setBusy(true);
     setError('');
     try {
@@ -113,6 +128,7 @@ export function ExportHeatmapButton() {
   };
 
   const exportWithDialog = async () => {
+    if (disabled) return;
     setBusy(true);
     setError('');
     try {
@@ -157,19 +173,20 @@ export function ExportHeatmapButton() {
       <div className="flex flex-wrap items-center gap-8">
         <button
           type="button"
-          disabled={busy}
+          disabled={disabled}
           onClick={() => void exportDirect()}
           className="ds-btn-strike"
+          title={noPoints ? 'No heatmap points to export for the current filters' : 'Export heatmap PNG to your captures folder'}
         >
           <IconDownload size={14} />
           <span>{busy ? 'Exporting...' : 'Export'}</span>
         </button>
         <button
           type="button"
-          disabled={busy}
+          disabled={disabled}
           onClick={() => void exportWithDialog()}
           className="ds-btn-secondary"
-          title="Choose a custom destination folder and filename"
+          title={noPoints ? 'No heatmap points to export for the current filters' : 'Choose a custom destination folder and filename'}
         >
           Save as...
         </button>

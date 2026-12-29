@@ -2,7 +2,7 @@ import React from 'react';
 import { Link, useParams } from 'react-router';
 import { Content } from 'csdm/ui/components/content';
 import type { MatchDetail, RecordedRound, RoundDeath, RoundHurt } from './match-data';
-import { useSourceMatch } from './match-loader';
+import { useOptionalResolvedMatch, useSourceMatch } from './match-loader';
 import { IconArrowRight } from './ds-icons';
 
 const knownSide = (side: string | null) => (side === 'CT' || side === 'T' ? side : null);
@@ -119,7 +119,19 @@ function HurtEntry({ hurt, detail }: { hurt: RoundHurt; detail: MatchDetail }) {
   );
 }
 
-function RoundEntry({ round, detail, expanded }: { round: RecordedRound; detail: MatchDetail; expanded: boolean }) {
+function RoundEntry({
+  round,
+  detail,
+  expanded,
+  teamAName,
+  teamBName,
+}: {
+  round: RecordedRound;
+  detail: MatchDetail;
+  expanded: boolean;
+  teamAName: string;
+  teamBName: string;
+}) {
   const winner = knownSide(round.winner);
   return (
     <details className="border-b border-gray-300 py-12 last:border-b-0" open={expanded || undefined}>
@@ -140,8 +152,8 @@ function RoundEntry({ round, detail, expanded }: { round: RecordedRound; detail:
           <div><dt className="text-gray-600">Freeze end tick</dt><dd className="ds-mono text-gray-900">{recorded(round.freezeEndTick)}</dd></div>
           <div><dt className="text-gray-600">End tick</dt><dd className="ds-mono text-gray-900">{recorded(round.endTick)}</dd></div>
           <div><dt className="text-gray-600">End reason</dt><dd className="text-gray-900">{roundReason(round.endReason)}</dd></div>
-          <div><dt className="text-gray-600">Team A side</dt><dd className="text-gray-900">{round.teamASide ?? '—'}</dd></div>
-          <div><dt className="text-gray-600">Team B side</dt><dd className="text-gray-900">{round.teamBSide ?? '—'}</dd></div>
+          <div><dt className="text-gray-600">{teamAName} side</dt><dd className="text-gray-900">{round.teamASide ?? '—'}</dd></div>
+          <div><dt className="text-gray-600">{teamBName} side</dt><dd className="text-gray-900">{round.teamBSide ?? '—'}</dd></div>
           <div><dt className="text-gray-600">CT equipment</dt><dd className="tabular-nums text-gray-900">{recorded(round.ctEquipValue)}</dd></div>
           <div><dt className="text-gray-600">T equipment</dt><dd className="tabular-nums text-gray-900">{recorded(round.tEquipValue)}</dd></div>
           <div><dt className="text-gray-600">Observed CT / T</dt><dd className="tabular-nums text-gray-900">{round.combat ? `${round.combat.ctPlayers} / ${round.combat.tPlayers}` : '—'}</dd></div>
@@ -181,6 +193,9 @@ function RoundEntry({ round, detail, expanded }: { round: RecordedRound; detail:
 
 export function Rounds() {
   const detail = useSourceMatch();
+  const resolved = useOptionalResolvedMatch();
+  const teamAName = resolved?.csdmMatch.teamA.name || 'Team A';
+  const teamBName = resolved?.csdmMatch.teamB.name || 'Team B';
   const { number } = useParams();
   const selected = number === undefined ? null : detail.rounds.find((round) => String(round.roundNumber) === number);
 
@@ -230,7 +245,14 @@ export function Rounds() {
             <h2 className="text-subtitle text-gray-900">{selected ? 'Round details' : 'Round by round'}</h2>
             <div className="ds-surface mt-10 px-16 py-4">
               {(selected ? [selected] : detail.rounds).map((round) => (
-                <RoundEntry key={round.roundNumber} round={round} detail={detail} expanded={Boolean(selected)} />
+                <RoundEntry
+                  key={round.roundNumber}
+                  round={round}
+                  detail={detail}
+                  expanded={Boolean(selected)}
+                  teamAName={teamAName}
+                  teamBName={teamBName}
+                />
               ))}
             </div>
           </section>

@@ -6,11 +6,14 @@ const EXPECTED_UPSTREAM_COMMIT = '5f394d4d628b967ea106fbb08f74108e34aa7c08';
 
 const distDir = path.resolve(__dirname, '../ported/dist');
 const assets = path.join(distDir, 'assets');
-const scripts = fs.readdirSync(assets)
-  .filter((name) => name.endsWith('.js'))
-  .map((name) => fs.readFileSync(path.join(assets, name), 'utf8'));
+const jsFiles = fs.readdirSync(assets).filter((name) => name.endsWith('.js'));
+const scripts = jsFiles.map((name) => fs.readFileSync(path.join(assets, name), 'utf8'));
 assert.ok(scripts.length > 0, 'No compiled renderer JavaScript exists');
 const bundle = scripts.join('\n');
+const rendererBundle = jsFiles
+  .filter((name) => !name.startsWith('messages-'))
+  .map((name) => fs.readFileSync(path.join(assets, name), 'utf8'))
+  .join('\n');
 const styles = fs.readdirSync(assets)
   .filter((name) => name.endsWith('.css'))
   .map((name) => fs.readFileSync(path.join(assets, name), 'utf8'))
@@ -29,7 +32,12 @@ assert.ok(bundle.includes('csdm_enqueue_demo') && bundle.includes('csdm_list_imp
 assert.ok(bundle.includes('csdm_list_demo_files') && bundle.includes('csdm_choose_demo_folder'), 'Read-only demo-folder route was not included');
 assert.ok(bundle.includes('get_viewer_round') && bundle.includes('get_viewer_frames')
   && bundle.includes('Choose local radar PNG'), 'Native absolute-tick 2D viewer was not included');
-assert.ok(!bundle.includes('WS:: connecting to server'), 'Electron WebSocket client remained in the ported bundle');
+assert.ok(!rendererBundle.includes('WS:: connecting to server'), 'Electron WebSocket client remained in the ported bundle');
+assert.ok(rendererBundle.includes('Map radar calibration unavailable'), 'Ported UnsupportedMap view was not included');
+assert.ok(rendererBundle.includes('Your local SQLite match library will not be affected.'), 'Ported ResetSettingsButton dialog copy was not included');
+assert.ok(rendererBundle.includes('Player combat summary') && rendererBundle.includes('Team combat summary'), 'Ported structured Player/Team Overview views were not included');
+assert.ok(!rendererBundle.includes('rename-match') && !rendererBundle.includes('update-demo-location'), 'Upstream MatchContextMenu dead actions remained in renderer bundle');
+assert.ok(!rendererBundle.includes('Deaths while inspecting') && !rendererBundle.includes('deathWhileInspectingWeaponCount'), 'Hardcoded-zero Weapon inspections panel remained in renderer bundle');
 assert.ok(styles.includes('.gap-x-8'), 'Original UI spacing classes were not generated');
 
 // Trap T-43: verify every ported module swap in vite.config.mjs matched and was

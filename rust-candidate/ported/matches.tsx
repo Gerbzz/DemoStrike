@@ -1,9 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { Status } from 'csdm/common/types/status';
-import { MatchesTableProvider } from 'csdm/ui/matches/matches-table-provider';
-import { useFetchMatches } from 'csdm/ui/matches/use-fetch-matches';
-import { useMatchesStatus } from 'csdm/ui/matches/use-matches-status';
 import { ActionBar } from 'csdm/ui/components/action-bar';
 import { CenteredContent } from 'csdm/ui/components/content';
 import { Table } from 'csdm/ui/components/table/table';
@@ -17,6 +13,12 @@ import type { LibrarySnapshot, MatchSummary } from './match-data';
 import { exportLibraryDcnCatalog, PreflightStatusPill, useCapturePreflight } from './dcn-studio';
 import type { DcnCatalogExportReceipt } from './dcn-studio';
 import { IconDownload, IconExternal, IconFilm, IconFolder, IconRefresh, IconUpload } from './ds-icons';
+
+type LibraryProbe = {
+  path: string;
+  exists: boolean;
+  matchCount: number;
+};
 
 const columns: readonly Column<MatchSummary>[] = [
   { id: 'fileName', accessor: 'fileName', headerText: 'Demo', headerTooltip: 'Demo file name', width: 245 },
@@ -243,7 +245,7 @@ function SourceMatches({ path, onChangeLibrary }: { path: string; onChangeLibrar
         </div>
       )}
 
-      {(jobs.some((j) => j.state === 'queued' || j.state === 'running' || j.state === 'failed') || queueError) && (
+      {(jobs.some((j) => j.state === 'queued' || j.state === 'running' || j.state === 'failed' || j.recovered) || queueError) && (
         <section className="border-b border-gray-300 bg-gray-100 px-16 py-8" aria-label="Import queue">
           <div className="flex items-center justify-between gap-8">
             <h2 className="text-caption font-semibold uppercase tracking-wide text-gray-700">Import queue</h2>
@@ -352,31 +354,69 @@ function CleanEmptyMatchesActionBar() {
 function OriginalEmptyMatches({ onOpenLibrary, autoOpenRecovered }: {
   onOpenLibrary: (path: string) => void; autoOpenRecovered: boolean;
 }) {
-  const fetchMatches = useFetchMatches();
-  const status = useMatchesStatus();
-  useEffect(() => {
-    if (status === Status.Idle) void fetchMatches();
-  });
   return (
-    <MatchesTableProvider>
+    <>
       <CleanEmptyMatchesActionBar />
       <MatchesTable onOpenLibrary={onOpenLibrary} autoOpenRecovered={autoOpenRecovered} />
       <div className="flex items-center justify-between border-t border-gray-300 bg-gray-100 px-16 py-8 text-caption text-gray-700">
         <span>Local SQLite library</span>
         <span className="ds-mono">Offline studio · Ready to import</span>
       </div>
-    </MatchesTableProvider>
+    </>
   );
 }
 
 export function Matches() {
   const [path, setPath] = useState(() => localStorage.getItem(libraryPathKey) ?? '');
+  const [probing, setProbing] = useState(
+    () => !localStorage.getItem(libraryPathKey) && localStorage.getItem(manualLibraryChangeKey) !== '1',
+  );
+
   const openLibrary = useCallback((selected: string) => {
     localStorage.removeItem(manualLibraryChangeKey);
     localStorage.removeItem(intendedImportJobKey);
+    localStorage.setItem(libraryPathKey, selected);
+    setProbing(false);
     setPath(selected);
   }, []);
+
+  useEffect(() => {
+    if (path || localStorage.getItem(manualLibraryChangeKey) === '1') {
+      setProbing(false);
+      return;
+    }
+    let active = true;
+    setProbing(true);
+    void invoke<LibraryProbe>('csdm_get_library_info', { libraryPath: null })
+      .then((info) => {
+        if (!active) return;
+        if (info.exists && info.matchCount > 0 && info.path) {
+          openLibrary(info.path);
+          return;
+        }
+        setProbing(false);
+      })
+      .catch(() => {
+        if (active) setProbing(false);
+      });
+    return () => { active = false; };
+  }, [path, openLibrary]);
+
   if (!path) {
+    if (probing) {
+      return (
+        <>
+          <CleanEmptyMatchesActionBar />
+          <CenteredContent>
+            <p role="status" className="text-subtitle text-gray-800">Checking local library…</p>
+          </CenteredContent>
+          <div className="flex items-center justify-between border-t border-gray-300 bg-gray-100 px-16 py-8 text-caption text-gray-700">
+            <span>Local SQLite library</span>
+            <span className="ds-mono">Offline studio · Ready to import</span>
+          </div>
+        </>
+      );
+    }
     return (
       <OriginalEmptyMatches
         onOpenLibrary={openLibrary}
@@ -392,6 +432,7 @@ export function Matches() {
         localStorage.setItem(manualLibraryChangeKey, '1');
         localStorage.removeItem(intendedImportJobKey);
         localStorage.removeItem(libraryPathKey);
+        setProbing(false);
         setPath('');
       }}
     />

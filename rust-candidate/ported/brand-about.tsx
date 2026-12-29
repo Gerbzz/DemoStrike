@@ -1,7 +1,7 @@
 // DemoStrike About & open-source attribution pane.
 // Note: SettingsOverlay already wraps this component in SettingsView — do NOT nest SettingsView.
 import React, { useState } from 'react';
-import { ResetSettingsButton } from '../upstream/cs-demo-manager/src/ui/settings/about/reset-settings-button';
+import { ResetSettingsButton } from 'csdm/ui/settings/about/reset-settings-button';
 import { IconCheck } from './ds-icons';
 import mark from '../../assets/branding/DemoStrike.png?url';
 

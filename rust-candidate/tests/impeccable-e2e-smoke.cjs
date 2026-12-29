@@ -643,18 +643,39 @@ async function main() {
       // Ensure NO duplicate Settings sidebar
       assert.equal(await page.getByRole('button', { name: 'About', exact: true }).count(), 1, `Duplicate Settings sidebar in ${tabLabel}`);
     }
+    // Verify Reset settings dialog copy (no upstream 'excepted database information!' typo)
+    await page.getByRole('button', { name: 'Reset settings', exact: true }).click();
+    await page.getByText('Your local SQLite match library will not be affected.').waitFor({ timeout: 5000 });
+    assert.equal(await page.getByText(/excepted database information/i).count(), 0, 'Upstream ResetSettingsButton typo must be fixed');
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await sleep(150);
     await page.keyboard.press('Escape');
     await sleep(200);
 
-    // 5. SEED MANAGED SQLITE LIBRARY & OPEN POPULATED MATCHES WORKFLOW
+    // 5. SEED MANAGED SQLITE LIBRARY & VERIFY AUTO-OPEN MATCHES WITH UNSET LOCALSTORAGE (ROUND 4 P0)
     seedManagedMatch(dbPath, demoFilePath, demoFilePath2);
-    await page.evaluate((p) => {
-      localStorage.setItem('csdm-port-selected-library', p);
+    await page.evaluate(() => {
+      localStorage.removeItem('csdm-port-selected-library');
       localStorage.removeItem('csdm-port-manual-library-change');
+      localStorage.removeItem('csdm-port-intended-import-job-id');
       location.hash = '#/matches';
-    }, dbPath);
+    });
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByText('vitality-vs-spirit-mirage-m1.dem').waitFor({ timeout: 20000 });
+    await page.getByRole('button', { name: 'Import demo' }).waitFor({ timeout: 10000 });
+    await page.getByRole('button', { name: 'Export DCN' }).waitFor({ timeout: 10000 });
+    await page.getByPlaceholder('Filter matches...').waitFor({ timeout: 10000 });
+    assert.equal(
+      await page.evaluate(() => localStorage.getItem('csdm-port-selected-library')),
+      dbPath,
+      'Matches auto-probe did not sync managed SQLite library path to localStorage',
+    );
+    // Right-click a match row and confirm ZERO upstream MatchContextMenu dead actions exist
+    await page.getByRole('row').filter({ hasText: 'vitality-vs-spirit-mirage-m1.dem' }).click({ button: 'right' });
+    await sleep(150);
+    for (const deadItem of ['Watch', 'Delete', 'Rename', 'Update demo location', 'Update team names']) {
+      assert.equal(await page.getByText(deadItem, { exact: true }).count(), 0, `Upstream dead context-menu action '${deadItem}' appeared on Matches`);
+    }
     await page.waitForFunction(() => {
       const el = document.querySelector('[data-preflight-state]');
       return !el || el.getAttribute('data-preflight-state') !== 'checking';
@@ -686,11 +707,15 @@ async function main() {
     await sleep(200);
 
     // 6. FULL 10-TAB MATCH ANALYTICS E2E
-    // Rounds
+    // Rounds (verify resolved team names instead of literal 'Team A side' / 'Team B side')
     await page.getByRole('link', { name: 'Rounds', exact: true }).click();
     await page.getByRole('heading', { name: 'Recorded rounds' }).waitFor({ timeout: 10000 });
     await page.locator('section[aria-label="Round entries"] details').first().locator('summary').click();
     await page.getByRole('heading', { name: 'Recorded death events' }).first().waitFor({ timeout: 10000 });
+    await page.getByText('Team Vitality side', { exact: true }).first().waitFor({ timeout: 5000 });
+    await page.getByText('Team Spirit side', { exact: true }).first().waitFor({ timeout: 5000 });
+    assert.equal(await page.getByText('Team A side', { exact: true }).count(), 0, 'Literal Team A side should resolve to actual team name');
+    assert.equal(await page.getByText('Team B side', { exact: true }).count(), 0, 'Literal Team B side should resolve to actual team name');
     await page.screenshot({ path: path.join(screenshotsDir, '04-match-rounds.png'), animations: 'disabled' });
     fs.copyFileSync(path.join(screenshotsDir, '04-match-rounds.png'), path.join(docsAssetsDir, 'demostrike-rounds-view.png'));
 
@@ -875,6 +900,9 @@ async function main() {
     assert.equal(await page.getByRole('link', { name: 'Rank', exact: true }).count(), 0, 'Dead Player Rank tab must be removed');
     assert.equal(await page.getByRole('link', { name: 'Aim', exact: true }).count(), 0, 'Dead Player Aim tab must be removed');
     assert.equal(await page.getByText('Premier rank').count(), 0, 'Synthetic Premier rank MatchmakingPanel must be removed');
+    assert.equal(await page.getByText('Weapon inspections', { exact: true }).count(), 0, 'Hardcoded-zero Weapon inspections panel must be removed');
+    assert.equal(await page.getByText('Deaths while inspecting', { exact: true }).count(), 0, 'Hardcoded-zero Deaths while inspecting must be removed');
+    assert.equal(await page.getByText('Not available', { exact: true }).count(), 0, 'Empty Not available time-to-damage/kill cards must be omitted');
     // Assert every image on Player -> Overview loads cleanly with zero file:// URLs
     await sleep(300);
     const brokenPlayerImgs = await page.evaluate(() =>
@@ -935,6 +963,21 @@ async function main() {
     assert.ok(exportedPlayerHeatmapPath && fs.existsSync(exportedPlayerHeatmapPath) && fs.statSync(exportedPlayerHeatmapPath).size > 100, `Exported Player heatmap PNG missing on disk: ${exportedPlayerHeatmapPath}`);
     try { fs.rmSync(exportedPlayerHeatmapPath, { force: true }); } catch { /* ignore */ }
 
+    // Switch Player Heatmap to 0-point event (Decoy) and assert Export & Save as... disable cleanly
+    const playerEventTrigger = page.getByRole('combobox').filter({ hasText: 'Kills' }).first();
+    await playerEventTrigger.click();
+    await page.getByRole('option', { name: 'Decoy', exact: true }).click();
+    await page.getByText('No data points were found for the current filters.').waitFor({ timeout: 10000 });
+    assert.equal(await page.locator('#radar-canvas').count(), 0, '0-point heatmap should unmount #radar-canvas');
+    assert.equal(await page.getByRole('button', { name: 'Export', exact: true }).isDisabled(), true, 'Player Heatmap Export must be disabled on 0 points');
+    assert.equal(await page.getByRole('button', { name: 'Save as...', exact: true }).isDisabled(), true, 'Player Heatmap Save as... must be disabled on 0 points');
+    assert.equal(
+      await page.getByRole('button', { name: 'Export', exact: true }).getAttribute('title'),
+      'No heatmap points to export for the current filters',
+    );
+    await page.getByText('Heatmap PNG exported — click to reveal in Explorer').waitFor({ state: 'detached', timeout: 8000 }).catch(() => {});
+    await page.screenshot({ path: path.join(screenshotsDir, '14-heatmap-zero-points.png'), animations: 'disabled' });
+
     // Player -> Matches: verify offline-only context menu (zero Watch/Delete) and zero Tags/Bans columns
     await page.getByRole('link', { name: 'Matches', exact: true }).last().click();
     const playerMatchRow = page.getByRole('row').filter({ hasText: 'de_mirage' }).first();
@@ -991,6 +1034,24 @@ async function main() {
     const exportedTeamHeatmapPath = await exportedTeamHeatmapEl.getAttribute('data-exported-heatmap-path');
     assert.ok(exportedTeamHeatmapPath && fs.existsSync(exportedTeamHeatmapPath) && fs.statSync(exportedTeamHeatmapPath).size > 100, `Exported Team heatmap PNG missing on disk: ${exportedTeamHeatmapPath}`);
     try { fs.rmSync(exportedTeamHeatmapPath, { force: true }); } catch { /* ignore */ }
+
+    // Verify Team Heatmap 0-point event (Decoy) disables Export & Save as... cleanly
+    const teamEventTrigger = page.getByRole('combobox').filter({ hasText: 'Kills' }).first();
+    await teamEventTrigger.click();
+    await page.getByRole('option', { name: 'Decoy', exact: true }).click();
+    await page.getByText('No data points were found for the current filters.').waitFor({ timeout: 10000 });
+    assert.equal(await page.getByRole('button', { name: 'Export', exact: true }).isDisabled(), true, 'Team Heatmap Export must be disabled on 0 points');
+    assert.equal(await page.getByRole('button', { name: 'Save as...', exact: true }).isDisabled(), true, 'Team Heatmap Save as... must be disabled on 0 points');
+
+    // Team -> Performance: verify side, economy, and bomb charts render cleanly with zero console errors
+    await page.getByRole('link', { name: 'Performance', exact: true }).click();
+    await page.getByText('Starting side distribution').waitFor({ timeout: 10000 });
+    await page.getByText('Round outcomes by economy type').waitFor({ timeout: 10000 });
+    await page.getByText('Bomb plant repartition').waitFor({ timeout: 10000 });
+    await page.waitForFunction(() => document.querySelectorAll('canvas').length >= 3, null, { timeout: 10000 });
+    await sleep(300);
+    await page.getByText('Heatmap PNG exported — click to reveal in Explorer').waitFor({ state: 'detached', timeout: 8000 }).catch(() => {});
+    await page.screenshot({ path: path.join(screenshotsDir, '15-team-performance.png'), animations: 'disabled' });
 
     // Team -> Matches: verify offline-only context menu
     await page.getByRole('link', { name: 'Matches', exact: true }).last().click();

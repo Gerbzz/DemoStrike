@@ -5,6 +5,7 @@ import { Content } from 'csdm/ui/components/content';
 import { DemoImport, cancelImport } from './demo-import';
 import type { ImportJob } from './demo-import';
 import { describe, invoke, libraryPathKey, matchRouteKey } from './match-data';
+import { manualLibraryChangeKey } from './matches-table';
 import { IconArrowRight, IconRefresh } from './ds-icons';
 
 function stateBadgeClass(state: ImportJob['state']): string {
@@ -69,6 +70,7 @@ export function Analyses() {
 
   const openImportedMatch = (job: ImportJob) => {
     if (!job.receipt) return;
+    localStorage.removeItem(manualLibraryChangeKey);
     localStorage.setItem(libraryPathKey, job.receipt.path);
     void navigate(`/matches/${matchRouteKey(job.receipt.matchId)}`);
   };
@@ -83,7 +85,17 @@ export function Analyses() {
           </p>
         </div>
         <div className="flex items-center gap-8">
-          <Link to="/matches" className="ds-btn-secondary no-underline">
+          <Link
+            to="/matches"
+            onClick={() => {
+              localStorage.removeItem(manualLibraryChangeKey);
+              const latestReceiptPath = jobs.find((job) => job.state === 'completed' && job.receipt?.path)?.receipt?.path;
+              if (latestReceiptPath && !localStorage.getItem(libraryPathKey)) {
+                localStorage.setItem(libraryPathKey, latestReceiptPath);
+              }
+            }}
+            className="ds-btn-secondary no-underline"
+          >
             <span>Open Matches</span>
             <IconArrowRight size={14} />
           </Link>
@@ -97,6 +109,10 @@ export function Analyses() {
       <div className="mb-16">
         <DemoImport
           onQueued={(job) => {
+            localStorage.removeItem(manualLibraryChangeKey);
+            if (job.receipt?.path) {
+              localStorage.setItem(libraryPathKey, job.receipt.path);
+            }
             setJobs((current) => [job, ...current.filter((item) => item.id !== job.id)]);
           }}
         />
