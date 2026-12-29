@@ -190,7 +190,7 @@ function SourceMatches({ path, onChangeLibrary }: { path: string; onChangeLibrar
               <PreflightStatusPill preflight={preflight} onRefresh={() => void refreshPreflight()} compact />
               <input
                 aria-label="Find match"
-                placeholder="Filter map or demo..."
+                placeholder="Filter matches..."
                 className="ds-matches-search w-[180px] rounded-4 border border-gray-400 bg-gray-75 px-10 py-6 text-body"
                 value={search}
                 onChange={(event) => {

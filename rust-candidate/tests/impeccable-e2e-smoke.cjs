@@ -797,6 +797,13 @@ async function main() {
     await sleep(300);
     // Verify bomb plant timeline badge uses 'C4' (not alarming '?')
     assert.equal(await page.locator('[data-original-csdm-viewer="true"]').getByText('C4', { exact: true }).count() > 0, true, '2D Viewer bomb timeline should display C4 badge');
+    // Verify EVERY playback bar icon button has an explicit accessible name (aria-label or text)
+    const unlabeledPlaybackBtns = await page.locator('[data-viewer-playback-bar="true"] button').evaluateAll((btns) =>
+      btns
+        .filter((btn) => !((btn.getAttribute('aria-label') || btn.textContent || '').trim()))
+        .map((btn) => btn.outerHTML.slice(0, 120)),
+    );
+    assert.deepEqual(unlabeledPlaybackBtns, [], `Unlabeled 2D Viewer playback buttons: ${unlabeledPlaybackBtns.join('; ')}`);
     // Open 2D Viewer Settings popover, verify ONLY working toggles exist, toggle "Player names", and assert persistence!
     const viewerSettingsBtn = page.getByRole('button', { name: '2D Viewer display settings' });
     await viewerSettingsBtn.hover();
@@ -856,15 +863,28 @@ async function main() {
     assert.ok(!ipcCheck.includes('missing field'), `assemble_and_open_filmstrike failed serde field check: ${ipcCheck}`);
     await page.screenshot({ path: path.join(screenshotsDir, '09-capture-queue.png'), animations: 'disabled' });
 
-    // 10. PLAYERS + PLAYER PROFILE: ZERO DEAD BANS/TAGS/RANK/MATCHES ACTIONS + SQLITE COMMENT PERSISTENCE
+    // 10. PLAYERS + PLAYER PROFILE: ZERO DEAD COLUMNS/RANK/CHARTS + VALID THUMBNAILS + HEATMAP EXPORT + SQLITE COMMENT
     await page.locator('nav[aria-label="Primary navigation"] a[href="#/players"]').click();
     await page.getByText('ZywOo').first().waitFor({ timeout: 15000 });
     assert.equal(await page.getByText(/VAC banned/i).count(), 0, 'Offline-irrelevant VAC ban status bar indicator must be removed');
+    const playersColHeaders = await page.locator('thead th').allInnerTexts();
+    assert.ok(!playersColHeaders.some((h) => h.trim().toLowerCase() === 'rank'), `Offline-dead Rank column must be removed from Players: ${playersColHeaders}`);
+    assert.ok(!playersColHeaders.some((h) => h.trim().toLowerCase() === 'last ban date'), `Offline-dead Last ban date column must be removed from Players: ${playersColHeaders}`);
     await page.getByRole('row').filter({ hasText: 'ZywOo' }).first().dblclick();
     await page.getByRole('link', { name: 'Overview', exact: true }).waitFor({ timeout: 15000 });
     assert.equal(await page.getByRole('link', { name: 'Rank', exact: true }).count(), 0, 'Dead Player Rank tab must be removed');
     assert.equal(await page.getByRole('link', { name: 'Aim', exact: true }).count(), 0, 'Dead Player Aim tab must be removed');
     assert.equal(await page.getByText('Premier rank').count(), 0, 'Synthetic Premier rank MatchmakingPanel must be removed');
+    // Assert every image on Player -> Overview loads cleanly with zero file:// URLs
+    await sleep(300);
+    const brokenPlayerImgs = await page.evaluate(() =>
+      [...document.querySelectorAll('img')]
+        .filter((img) => img.src.startsWith('file://') || !img.complete || img.naturalWidth === 0)
+        .map((img) => img.src),
+    );
+    assert.deepEqual(brokenPlayerImgs, [], `Broken or file:// images on Player Overview: ${brokenPlayerImgs.join(', ')}`);
+    await page.screenshot({ path: path.join(screenshotsDir, '12-player-profile.png'), animations: 'disabled' });
+
     const commentBox = page.locator('[contenteditable="true"]').first();
     await commentBox.scrollIntoViewIfNeeded();
     await commentBox.waitFor({ timeout: 10000 });
@@ -880,7 +900,42 @@ async function main() {
     await reloadedComment.waitFor({ timeout: 15000 });
     const savedCommentText = (await reloadedComment.innerText()).trim();
     assert.ok(savedCommentText.includes('Impeccable E2E verified note'), `Player comment did not persist in SQLite: got "${savedCommentText}"`);
-    // Verify Player -> Matches context menu has ONLY working offline actions (zero dead Watch/Delete/Rename)
+
+    // Player -> Graphs: verify NO empty Competitive/Premier rank pie charts
+    await page.getByRole('link', { name: 'Graphs', exact: true }).click();
+    await sleep(400);
+    const chartsText = await page.locator('#root').innerText();
+    assert.ok(!chartsText.includes('Competitive rank'), 'Empty Competitive rank chart must be removed from Player Graphs');
+    assert.ok(!chartsText.includes('Premier rank'), 'Empty Premier rank chart must be removed from Player Graphs');
+
+    // Player -> Maps: verify crisp map thumbnails with zero file:// URLs
+    await page.getByRole('link', { name: 'Maps', exact: true }).click();
+    await page.getByText('de_mirage').first().waitFor({ timeout: 10000 });
+    await sleep(250);
+    const brokenPlayerMapImgs = await page.evaluate(() =>
+      [...document.querySelectorAll('img')]
+        .filter((img) => img.src.startsWith('file://') || !img.complete || img.naturalWidth === 0)
+        .map((img) => img.src),
+    );
+    assert.deepEqual(brokenPlayerMapImgs, [], `Broken or file:// images on Player Maps: ${brokenPlayerMapImgs.join(', ')}`);
+
+    // Player -> Heatmap: select de_mirage (which has combat kills), verify canvas & click Export to verify real PNG on disk!
+    await page.getByRole('link', { name: 'Heatmap', exact: true }).click();
+    const playerMapTrigger = page.getByRole('combobox').first();
+    await playerMapTrigger.waitFor({ timeout: 10000 });
+    if ((await playerMapTrigger.innerText()).includes('de_inferno')) {
+      await playerMapTrigger.click();
+      await page.getByRole('option', { name: 'de_mirage' }).click();
+    }
+    await page.locator('#radar-canvas').waitFor({ timeout: 15000 });
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const exportedPlayerHeatmapEl = page.locator('[data-exported-heatmap-path]').first();
+    await exportedPlayerHeatmapEl.waitFor({ timeout: 10000 });
+    const exportedPlayerHeatmapPath = await exportedPlayerHeatmapEl.getAttribute('data-exported-heatmap-path');
+    assert.ok(exportedPlayerHeatmapPath && fs.existsSync(exportedPlayerHeatmapPath) && fs.statSync(exportedPlayerHeatmapPath).size > 100, `Exported Player heatmap PNG missing on disk: ${exportedPlayerHeatmapPath}`);
+    try { fs.rmSync(exportedPlayerHeatmapPath, { force: true }); } catch { /* ignore */ }
+
+    // Player -> Matches: verify offline-only context menu (zero Watch/Delete) and zero Tags/Bans columns
     await page.getByRole('link', { name: 'Matches', exact: true }).last().click();
     const playerMatchRow = page.getByRole('row').filter({ hasText: 'de_mirage' }).first();
     await playerMatchRow.waitFor({ timeout: 10000 });
@@ -888,6 +943,62 @@ async function main() {
     await page.getByText('Open match', { exact: true }).waitFor({ timeout: 5000 });
     assert.equal(await page.getByText('Delete', { exact: true }).count(), 0, 'Unported Delete must be removed from Player Matches context menu');
     assert.equal(await page.getByText('Watch', { exact: true }).count(), 0, 'Unported Watch must be removed from Player Matches context menu');
+    await page.keyboard.press('Escape');
+
+    // 10b. TEAMS -> TEAM PROFILE: OVERVIEW THUMBNAILS + MAPS + HEATMAP (SEARCH PLAYERS + EXPORT) + MATCHES
+    await page.locator('nav[aria-label="Primary navigation"] a[href="#/teams"]').click();
+    await page.getByText('Team Vitality').first().waitFor({ timeout: 15000 });
+    await page.getByRole('row').filter({ hasText: 'Team Vitality' }).first().dblclick();
+    await page.getByRole('link', { name: 'Overview', exact: true }).waitFor({ timeout: 15000 });
+    await sleep(300);
+    const brokenTeamImgs = await page.evaluate(() =>
+      [...document.querySelectorAll('img')]
+        .filter((img) => img.src.startsWith('file://') || !img.complete || img.naturalWidth === 0)
+        .map((img) => img.src),
+    );
+    assert.deepEqual(brokenTeamImgs, [], `Broken or file:// images on Team Overview: ${brokenTeamImgs.join(', ')}`);
+    await page.getByText('Heatmap PNG exported — click to reveal in Explorer').waitFor({ state: 'detached', timeout: 8000 }).catch(() => {});
+    await page.screenshot({ path: path.join(screenshotsDir, '13-team-profile.png'), animations: 'disabled' });
+
+    // Team -> Maps
+    await page.getByRole('link', { name: 'Maps', exact: true }).click();
+    await page.getByText('de_mirage').first().waitFor({ timeout: 10000 });
+    await sleep(250);
+    const brokenTeamMapImgs = await page.evaluate(() =>
+      [...document.querySelectorAll('img')]
+        .filter((img) => img.src.startsWith('file://') || !img.complete || img.naturalWidth === 0)
+        .map((img) => img.src),
+    );
+    assert.deepEqual(brokenTeamMapImgs, [], `Broken or file:// images on Team Maps: ${brokenTeamMapImgs.join(', ')}`);
+
+    // Team -> Heatmap: select de_mirage, test live local search-players (zero error toasts!) + Export PNG
+    await page.getByRole('link', { name: 'Heatmap', exact: true }).click();
+    const teamMapTrigger = page.getByRole('combobox').first();
+    await teamMapTrigger.waitFor({ timeout: 10000 });
+    if ((await teamMapTrigger.innerText()).includes('de_inferno')) {
+      await teamMapTrigger.click();
+      await page.getByRole('option', { name: 'de_mirage' }).click();
+    }
+    await page.locator('#radar-canvas').waitFor({ timeout: 15000 });
+    const teamPlayerSearch = page.getByPlaceholder('Nickname or SteamID');
+    await teamPlayerSearch.waitFor({ timeout: 10000 });
+    await teamPlayerSearch.fill('ZywOo');
+    await page.getByText('ZywOo').first().waitFor({ timeout: 10000 });
+    assert.equal(await page.getByText('An error occurred').count(), 0, 'Team Heatmap search-players triggered an error toast');
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const exportedTeamHeatmapEl = page.locator('[data-exported-heatmap-path]').first();
+    await exportedTeamHeatmapEl.waitFor({ timeout: 10000 });
+    const exportedTeamHeatmapPath = await exportedTeamHeatmapEl.getAttribute('data-exported-heatmap-path');
+    assert.ok(exportedTeamHeatmapPath && fs.existsSync(exportedTeamHeatmapPath) && fs.statSync(exportedTeamHeatmapPath).size > 100, `Exported Team heatmap PNG missing on disk: ${exportedTeamHeatmapPath}`);
+    try { fs.rmSync(exportedTeamHeatmapPath, { force: true }); } catch { /* ignore */ }
+
+    // Team -> Matches: verify offline-only context menu
+    await page.getByRole('link', { name: 'Matches', exact: true }).last().click();
+    const teamMatchRow = page.getByRole('row').filter({ hasText: 'de_mirage' }).first();
+    await teamMatchRow.waitFor({ timeout: 10000 });
+    await teamMatchRow.click({ button: 'right' });
+    await page.getByText('Open match', { exact: true }).waitFor({ timeout: 5000 });
+    assert.equal(await page.getByText('Delete', { exact: true }).count(), 0, 'Unported Delete must be removed from Team Matches context menu');
     await page.keyboard.press('Escape');
 
     // 11. COMPACT MINIMUM VIEWPORT CHECK (880x600)
@@ -906,6 +1017,7 @@ async function main() {
       clientWidth: document.documentElement.clientWidth,
     }));
     assert.ok(overflow880.scrollWidth <= overflow880.clientWidth + 4, `Horizontal overflow at 880x600: ${JSON.stringify(overflow880)}`);
+    await page.getByText('Heatmap PNG exported — click to reveal in Explorer').waitFor({ state: 'detached', timeout: 8000 }).catch(() => {});
     await page.screenshot({ path: path.join(screenshotsDir, '10-compact-880x600.png'), animations: 'disabled' });
     await cdp.send('Emulation.clearDeviceMetricsOverride');
 

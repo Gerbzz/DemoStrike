@@ -73,10 +73,12 @@ export interface DemoStrikeIpc {
   csdm_window_action: Call<{ action: 'is-maximized' | 'maximize' | 'unmaximize' | 'minimize' | 'close' | 'start-dragging' }, boolean>
   csdm_choose_library: Call<Record<string, never>, string | null>
   csdm_choose_file: Call<{ title?: string | null, filterName?: string | null, extensions?: Array<string> | null }, string | null>
+  csdm_choose_save_file: Call<{ defaultName?: string | null, title?: string | null, filterName?: string | null, extensions?: Array<string> | null }, string | null>
   csdm_reveal_path: Call<{ path: string }, boolean>
   csdm_path_exists: Call<{ path: string }, boolean>
   csdm_get_library_info: Call<{ libraryPath?: string | null }, LibraryInfo>
   csdm_export_dcn_catalog_json: Call<{ filename: string, contents: string, outputDir?: string | null }, SavedDcnCatalogFile>
+  csdm_export_heatmap_png: Call<{ base64Png: string, filePath?: string | null, filename?: string | null }, SavedHeatmapPng>
   csdm_list_demo_files: Call<{ folder: string }, Array<DemoFile>>
   csdm_choose_demo_folder: Call<Record<string, never>, string | null>
   csdm_capture_preflight: Call<{ payload?: PreflightPayload | null }, PreflightStatus>
@@ -1890,6 +1892,13 @@ export type LibraryInfo = {
 }
 
 export type SavedDcnCatalogFile = {
+  path: string
+  directory: string
+  filename: string
+  bytesWritten: number
+}
+
+export type SavedHeatmapPng = {
   path: string
   directory: string
   filename: string

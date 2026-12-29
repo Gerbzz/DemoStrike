@@ -274,10 +274,21 @@ const api = {
     });
     return selected ? { canceled: false, filePaths: [selected] } : { canceled: true, filePaths: [] as string[] };
   },
-  showSaveDialog: async () => {
+  showSaveDialog: async (options?: {
+    defaultPath?: string;
+    title?: string;
+    filters?: Array<{ name: string; extensions: string[] }>;
+  }) => {
     if (!native) return { canceled: true, filePath: undefined as string | undefined };
-    const selected = await invoke<string | null>('csdm_choose_demo_folder');
-    return selected ? { canceled: false, filePath: selected } : { canceled: true, filePath: undefined as string | undefined };
+    const firstFilter = options?.filters?.[0];
+    const defaultName = options?.defaultPath?.split(/[\\/]/).filter(Boolean).pop() ?? null;
+    const selected = await invoke<string | null>('csdm_choose_save_file', {
+      defaultName,
+      title: options?.title ?? null,
+      filterName: firstFilter?.name ?? null,
+      extensions: firstFilter?.extensions ?? null,
+    });
+    return selected ? { canceled: false, filePath: selected } : { canceled: true, filePath: undefined };
   },
   elementToImage: async () => '',
   writeJsonFile: async (filePath: string, data: unknown) => {

@@ -29,11 +29,15 @@ const swapAliases = [
   { find: './player-action-bar', replacement: path.resolve(portedRoot, 'player-action-bar.tsx') },
   { find: './player-context-menu', replacement: path.resolve(portedRoot, 'player-context-menu.tsx') },
   { find: 'csdm/ui/player/matches/player-matches-table', replacement: path.resolve(portedRoot, 'player-matches-table.tsx') },
+  { find: 'csdm/ui/player/charts/player-charts', replacement: path.resolve(portedRoot, 'player-charts.tsx') },
   { find: './team/matches/team-matches-table', replacement: path.resolve(portedRoot, 'team-matches-table.tsx') },
   { find: './action-bar/players-filter-dropdown', replacement: path.resolve(portedRoot, 'players-filter-dropdown.tsx') },
   { find: './table/players-table-status-bar', replacement: path.resolve(portedRoot, 'players-table-status-bar.tsx') },
+  { find: './use-players-columns', replacement: path.resolve(portedRoot, 'use-players-columns.ts') },
+  { find: 'csdm/ui/components/matches/use-matches-columns', replacement: path.resolve(portedRoot, 'use-matches-columns.tsx') },
   { find: './team-filter-dropdown', replacement: path.resolve(portedRoot, 'team-filter-dropdown.tsx') },
   { find: 'csdm/ui/components/table/cells/source-cell', replacement: path.resolve(portedRoot, 'source-cell.tsx') },
+  { find: 'csdm/ui/components/heatmap/export-heatmap-button', replacement: path.resolve(portedRoot, 'export-heatmap-button.tsx') },
   { find: './matchmaking-panel', replacement: path.resolve(portedRoot, 'matchmaking-panel.tsx') },
   { find: './downloads/download-view', replacement: path.resolve(portedRoot, 'online-not-available.tsx') },
   { find: './bans/ban-settings', replacement: path.resolve(portedRoot, 'online-not-available.tsx') },
@@ -52,6 +56,7 @@ const swapAliases = [
   // Calibrated WebView2-safe radar & image loaders for Player/Team/Match Heatmaps
   { find: 'csdm/ui/maps/use-get-map-radar-src', replacement: path.resolve(portedRoot, 'native-radar-src.ts') },
   { find: '../maps/use-get-map-radar-src', replacement: path.resolve(portedRoot, 'native-radar-src.ts') },
+  { find: 'csdm/ui/maps/use-get-map-thumbnail-src', replacement: path.resolve(portedRoot, 'native-map-thumbnail-src.ts') },
   { find: '../shared/load-image-from-file-path', replacement: path.resolve(portedRoot, 'native-load-image.ts') },
   // Matches & Match analysis views
   { find: 'csdm/ui/matches/matches', replacement: path.resolve(portedRoot, 'matches.tsx') },

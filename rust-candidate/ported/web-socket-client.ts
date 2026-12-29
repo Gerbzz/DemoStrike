@@ -92,6 +92,10 @@ export class WebSocketClient {
         return invoke('csdm_fetch_teams_table', { payload: message.payload ?? null, libraryPath });
       case 'fetch-team':
         return invoke('csdm_fetch_team', { payload: message.payload, libraryPath });
+      case 'search-players':
+        return invoke('csdm_request', { name: 'search-players', payload: message.payload ?? {}, libraryPath });
+      case 'write-base64-file':
+        return invoke('csdm_request', { name: 'write-base64-file', payload: message.payload ?? {}, libraryPath });
       case 'fetch-player-sprays':
         return Promise.resolve([]);
       case 'reset-tables-state': {

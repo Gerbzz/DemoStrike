@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Timeline } from 'csdm/ui/match/viewer-2d/playback-bar/timeline';
 import { PlayPauseButton } from 'csdm/ui/match/viewer-2d/playback-bar/play-pause-button';
 import { SpeedButton } from 'csdm/ui/match/viewer-2d/playback-bar/speed-button';
@@ -55,6 +55,24 @@ function ViewerSettingsPopover() {
 const BAR_BTN_CLASS =
   'flex h-full min-w-40 cursor-pointer items-center justify-center border-r border-r-gray-300 bg-gray-50 p-8 text-gray-900 transition-all duration-85 last:border-r-0 hover:bg-gray-100';
 
+// Applies explicit aria-label and title to upstream icon-only playback controls whose
+// inner PlaybackBarButton does not forward accessibility attributes.
+function LabeledSlot({ label, title, children }: { label: string; title: string; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const btn = ref.current?.querySelector('button');
+    if (btn) {
+      btn.setAttribute('aria-label', label);
+      btn.setAttribute('title', title);
+    }
+  }, [label, title]);
+  return (
+    <div ref={ref} className="contents">
+      {children}
+    </div>
+  );
+}
+
 function ViewerSettingsButton() {
   return (
     <Popover openOnHover={true} closeDelay={300}>
@@ -80,20 +98,44 @@ type Props = {
 };
 
 export function PlaybackBar({ drawing }: Props) {
+  const { isPlaying, isDrawingMode } = useViewerContext();
   const [showShortcuts, setShowShortcuts] = useState(false);
 
   return (
     <>
-      <div className="relative flex h-40 cursor-pointer items-center border-t border-gray-300 bg-gray-100">
-        <PlayPauseButton />
-        <PreviousRoundButton />
-        <NextRoundButton />
-        <SpeedButton />
+      <div
+        data-viewer-playback-bar="true"
+        className="relative flex h-40 cursor-pointer items-center border-t border-gray-300 bg-gray-100"
+      >
+        <LabeledSlot
+          label={isPlaying ? 'Pause replay' : 'Play replay'}
+          title={isPlaying ? 'Pause replay (Space)' : 'Play replay (Space)'}
+        >
+          <PlayPauseButton />
+        </LabeledSlot>
+        <LabeledSlot label="Previous round" title="Previous round (P)">
+          <PreviousRoundButton />
+        </LabeledSlot>
+        <LabeledSlot label="Next round" title="Next round (N)">
+          <NextRoundButton />
+        </LabeledSlot>
+        <LabeledSlot label="Playback speed" title="Adjust playback speed (Left/Right arrows)">
+          <SpeedButton />
+        </LabeledSlot>
         <Timeline />
-        <DrawingButton drawing={drawing} />
-        <LowerRadarButton />
+        <LabeledSlot
+          label={isDrawingMode ? 'Exit drawing mode' : 'Toggle drawing tools'}
+          title="Drawing tools (D)"
+        >
+          <DrawingButton drawing={drawing} />
+        </LabeledSlot>
+        <LabeledSlot label="Lower radar controls" title="Lower radar controls">
+          <LowerRadarButton />
+        </LabeledSlot>
         <ViewerSettingsButton />
-        <FullscreenButton />
+        <LabeledSlot label="Toggle fullscreen" title="Toggle fullscreen (F)">
+          <FullscreenButton />
+        </LabeledSlot>
         <button
           type="button"
           aria-label="2D Viewer keyboard shortcuts"

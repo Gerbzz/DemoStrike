@@ -3587,6 +3587,54 @@ impl Store {
                 save_player_comment(&conn, steam_id, comment)?;
                 Ok(Value::Null)
             }
+            "search-players" => {
+                let obj = payload.as_ref().and_then(Value::as_object);
+                let query = obj
+                    .and_then(|m| m.get("steamIdOrName"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("");
+                let ignored: std::collections::HashSet<String> = obj
+                    .and_then(|m| m.get("ignoredSteamIds"))
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(ToOwned::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let (conn, _, _) = self.open_for_read(library_path)?;
+                let results = search_local_players(&conn, query, &ignored)?;
+                serde_json::to_value(results).map_err(|e| e.to_string())
+            }
+            "write-base64-file" => {
+                let obj = payload
+                    .as_ref()
+                    .and_then(Value::as_object)
+                    .ok_or("Missing write-base64-file payload")?;
+                let file_path = obj
+                    .get("filePath")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or("Missing filePath in write-base64-file payload")?;
+                let data = obj
+                    .get("data")
+                    .and_then(Value::as_str)
+                    .ok_or("Missing data in write-base64-file payload")?;
+                let bytes = decode_base64_bytes(data)?;
+                let target = Path::new(file_path);
+                if let Some(parent) = target.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    fs::create_dir_all(parent)
+                        .map_err(|e| format!("Could not create export folder: {e}"))?;
+                }
+                fs::write(target, &bytes)
+                    .map_err(|e| format!("Could not write exported file: {e}"))?;
+                Ok(Value::Null)
+            }
             "fetch-player-sprays" => Err(
                 "Spray analysis requires weapon recoil samples that this library does not record."
                     .into(),
@@ -6786,6 +6834,197 @@ pub async fn csdm_export_dcn_catalog_json(
     .map_err(|e| e.to_string())?
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedHeatmapPng {
+    pub path: String,
+    pub directory: String,
+    pub filename: String,
+    pub bytes_written: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchPlayerResult {
+    steam_id: String,
+    name: String,
+}
+
+fn decode_base64_bytes(input: &str) -> Result<Vec<u8>, String> {
+    let cleaned: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if cleaned.is_empty() {
+        return Err("Base64 payload is empty.".into());
+    }
+    if cleaned.len() % 4 != 0 {
+        return Err("Invalid base64 length.".into());
+    }
+    let val = |b: u8| -> Result<u8, String> {
+        match b {
+            b'A'..=b'Z' => Ok(b - b'A'),
+            b'a'..=b'z' => Ok(b - b'a' + 26),
+            b'0'..=b'9' => Ok(b - b'0' + 52),
+            b'+' => Ok(62),
+            b'/' => Ok(63),
+            _ => Err(format!("Invalid base64 character: {}", b as char)),
+        }
+    };
+    let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
+    for chunk in cleaned.chunks_exact(4) {
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            let c = val(chunk[2])?;
+            out.push((b << 4) | (c >> 2));
+            if chunk[3] != b'=' {
+                let d = val(chunk[3])?;
+                out.push((c << 6) | d);
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn search_local_players(
+    conn: &Connection,
+    query: &str,
+    ignored: &std::collections::HashSet<String>,
+) -> Result<Vec<SearchPlayerResult>, String> {
+    if !table_exists(conn, "players")? {
+        return Ok(Vec::new());
+    }
+    let pattern = format!("%{}%", query.to_lowercase());
+    let mut stmt = conn
+        .prepare(
+            "SELECT steamid, MAX(name) AS display_name
+             FROM players
+             WHERE (?1 = '%%' OR LOWER(name) LIKE ?1 OR LOWER(steamid) LIKE ?1)
+             GROUP BY steamid
+             ORDER BY display_name COLLATE NOCASE ASC
+             LIMIT 50",
+        )
+        .map_err(|e| format!("Could not query players: {e}"))?;
+    let rows = stmt
+        .query_map([pattern], |row| {
+            Ok(SearchPlayerResult {
+                steam_id: row.get(0)?,
+                name: row.get(1)?,
+            })
+        })
+        .map_err(|e| format!("Could not read players: {e}"))?;
+    let mut out = Vec::new();
+    for item in rows {
+        let row = item.map_err(|e| e.to_string())?;
+        if ignored.contains(&row.steam_id) {
+            continue;
+        }
+        out.push(row);
+        if out.len() >= 25 {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn csdm_choose_save_file(
+    app: tauri::AppHandle,
+    default_name: Option<String>,
+    title: Option<String>,
+    filter_name: Option<String>,
+    extensions: Option<Vec<String>>,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut builder = app.dialog().file();
+        if let Some(t) = title.as_deref().filter(|s| !s.trim().is_empty()) {
+            builder = builder.set_title(t);
+        }
+        if let Some(name) = default_name.as_deref().filter(|s| !s.trim().is_empty()) {
+            builder = builder.set_file_name(name);
+        }
+        if let Some(exts) = extensions.as_ref().filter(|v| !v.is_empty()) {
+            let ext_refs: Vec<&str> = exts.iter().map(String::as_str).collect();
+            let label = filter_name.as_deref().unwrap_or("File");
+            builder = builder.add_filter(label, &ext_refs);
+        }
+        builder
+            .blocking_save_file()
+            .map(|file| {
+                file.into_path()
+                    .map_err(|error| error.to_string())?
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| "The selected save path is not valid UTF-8.".to_owned())
+            })
+            .transpose()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn csdm_export_heatmap_png(
+    app: tauri::AppHandle,
+    base64_png: String,
+    file_path: Option<String>,
+    filename: Option<String>,
+) -> Result<SavedHeatmapPng, String> {
+    let default_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("heatmap-exports");
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = decode_base64_bytes(&base64_png)?;
+        let target = if let Some(explicit) = file_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let p = PathBuf::from(explicit);
+            if let Some(parent) = p.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Could not create export folder: {e}"))?;
+            }
+            p
+        } else {
+            fs::create_dir_all(&default_dir)
+                .map_err(|e| format!("Could not create heatmap-exports folder: {e}"))?;
+            let raw_name = filename.as_deref().unwrap_or("heatmap.png");
+            let safe_stem: String = raw_name
+                .trim_end_matches(".png")
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '-' })
+                .collect();
+            let stamp = std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let stem = if safe_stem.is_empty() { "heatmap" } else { &safe_stem };
+            default_dir.join(format!("{stem}-{stamp}.png"))
+        };
+        fs::write(&target, &bytes).map_err(|e| format!("Could not write heatmap PNG: {e}"))?;
+        let saved_name = target
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("heatmap.png")
+            .to_owned();
+        let dir_str = target
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Ok(SavedHeatmapPng {
+            path: target.to_string_lossy().into_owned(),
+            directory: dir_str,
+            filename: saved_name,
+            bytes_written: bytes.len(),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn read_player_comment(conn: &Connection, steam_id: &str) -> Result<String, String> {
     if !table_exists(conn, "player_comments")? {
         return Ok(String::new());
@@ -7697,5 +7936,58 @@ mod tests {
             )
             .unwrap();
         assert_eq!(profile.comment, "Strong A-ramp entry");
+    }
+
+    #[test]
+    fn write_base64_file_and_search_players_work_against_local_sqlite() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().to_owned());
+        let conn = store.database().unwrap();
+        conn.execute(
+            "INSERT INTO matches(id, file_path, file_name, map_name, score_ct, score_t, imported_at, parser_capability, tick_rate)
+             VALUES (1, 'C:/demos/search-test.dem', 'search-test.dem', 'de_mirage', 13, 9, '2026-12-29T00:00:00Z', 'native-full-v3', 64.0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO players(match_id, steamid, name) VALUES (1, '76561198000000101', 'ZywOo'), (1, '76561198000000201', 'donk')",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        let found = store
+            .request(
+                "search-players",
+                Some(json!({ "steamIdOrName": "zyw", "ignoredSteamIds": [] })),
+                Value::Null,
+            )
+            .unwrap();
+        assert_eq!(found, json!([{ "steamId": "76561198000000101", "name": "ZywOo" }]));
+
+        let ignored = store
+            .request(
+                "search-players",
+                Some(json!({ "steamIdOrName": "", "ignoredSteamIds": ["76561198000000101"] })),
+                Value::Null,
+            )
+            .unwrap();
+        assert_eq!(ignored, json!([{ "steamId": "76561198000000201", "name": "donk" }]));
+
+        let out_png = dir.path().join("nested").join("test-heatmap.png");
+        store
+            .request(
+                "write-base64-file",
+                Some(json!({
+                    "filePath": out_png.to_string_lossy(),
+                    "data": "iVBORw0KGgo="
+                })),
+                Value::Null,
+            )
+            .unwrap();
+        assert_eq!(
+            std::fs::read(&out_png).unwrap(),
+            vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+        );
     }
 }

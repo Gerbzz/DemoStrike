@@ -127,7 +127,9 @@ export function MatchPlayers() {
               {[selected].map((player) => (
                 <tr key={player.steamid} className="border-t border-gray-300">
                   <td className="p-8 font-medium text-gray-900">{player.name}</td>
-                  <td className="p-8 text-gray-800">{player.combat?.stableTeam ?? '—'}</td>
+                  <td className="p-8 text-gray-800">
+                    {player.combat?.stableTeam === 'A' ? teamAName : player.combat?.stableTeam === 'B' ? teamBName : '—'}
+                  </td>
                   <td className="ds-mono p-8 text-caption text-gray-700">{player.steamid}</td>
                   <td className="p-8 text-right tabular-nums text-gray-900">{player.combat?.enemyKills ?? '—'}</td>
                   <td className="p-8 text-right tabular-nums text-gray-900">{player.combat?.enemyAssists ?? '—'}</td>
@@ -162,7 +164,9 @@ export function MatchPlayers() {
                 {selected.combat.rounds.map((round) => (
                   <tr key={round.roundNumber} className="border-t border-gray-300">
                     <td className="p-8 tabular-nums text-gray-900">R{round.roundNumber}</td>
-                    <td className="p-8 text-gray-800">{round.stableTeam ?? '—'}</td>
+                    <td className="p-8 text-gray-800">
+                      {round.stableTeam === 'A' ? teamAName : round.stableTeam === 'B' ? teamBName : '—'}
+                    </td>
                     <td className="p-8">
                       <span className={round.side === 'CT' ? 'text-ct font-semibold' : round.side === 'T' ? 'text-terro font-semibold' : 'text-gray-700'}>
                         {round.side ?? '—'}
