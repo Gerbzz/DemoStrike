@@ -7,6 +7,7 @@ import { useResolvedMatch, useSourceMatch } from './match-loader';
 import { buildCalibratedMap } from './native-radar-src';
 import { rememberSelectedRadar, selectedRadarFile } from './native-selected-radar';
 import type { CsdmKill } from './csdm-types';
+import { IconArrowRight } from './ds-icons';
 
 type OpeningDuel = {
   roundNumber: number;
@@ -83,12 +84,7 @@ export function OpeningDuelsStats() {
     const tWins = duels.filter((d) => d.killerSideLabel === 'T');
     const ctConverted = ctWins.filter((d) => d.roundWonByKillerSide === true).length;
     const tConverted = tWins.filter((d) => d.roundWonByKillerSide === true).length;
-    return {
-      ctCount: ctWins.length,
-      tCount: tWins.length,
-      ctConverted,
-      tConverted,
-    };
+    return { ctCount: ctWins.length, tCount: tWins.length, ctConverted, tConverted };
   }, [duels]);
 
   const playerRows = useMemo(() => {
@@ -143,18 +139,18 @@ export function OpeningDuelsStats() {
     <Content>
       <div className="mb-16 flex flex-wrap items-end justify-between gap-12">
         <div>
-          <h1 className="text-title">Opening duels statistics</h1>
-          <p className="mt-4 max-w-[760px] text-gray-700">
-            First opposing-side elimination of each round, conversion into round victories, and per-player entry efficiency.
+          <h1 className="text-title text-gray-900">Opening duels statistics</h1>
+          <p className="mt-4 max-w-[740px] text-gray-700">
+            First opposing-side elimination of each round, round-win conversion rate, and per-player entry efficiency.
           </p>
         </div>
-        <label className="flex items-center gap-8 text-body-strong">
-          Side filter
+        <label className="flex items-center gap-8 text-caption font-semibold uppercase tracking-wide text-gray-600">
+          Side
           <select
             aria-label="Opening duel side filter"
             value={sideFilter}
             onChange={(e) => setSideFilter(e.target.value as 'all' | 'CT' | 'T')}
-            className="rounded-4 border border-gray-400 bg-gray-75 p-8 font-normal"
+            className="rounded-4 border border-gray-400 bg-gray-75 px-8 py-6 text-body font-normal"
           >
             <option value="all">Both sides</option>
             <option value="CT">CT side</option>
@@ -164,43 +160,43 @@ export function OpeningDuelsStats() {
       </div>
 
       {!available ? (
-        <p role="status" className="rounded-8 border border-gray-300 p-16 text-gray-700">
-          Ordered death events are unavailable for this import. Opening duels cannot be determined.
+        <p role="status" className="ds-surface p-16 text-gray-700">
+          Ordered death events were not recorded in this import.
         </p>
       ) : duels.length === 0 ? (
-        <p role="status" className="rounded-8 border border-gray-300 p-16 text-gray-700">
+        <p role="status" className="ds-surface p-16 text-gray-700">
           No opposing-side opening eliminations were recorded in this match.
         </p>
       ) : (
         <div className="flex flex-col gap-20">
-          <section aria-label="Side opening duel summary" className="grid grid-cols-1 gap-12 sm:grid-cols-3">
-            <div className="rounded-8 border border-gray-300 bg-gray-50 p-12">
-              <div className="text-gray-700">Rounds with opening duel</div>
-              <div className="mt-4 text-subtitle tabular-nums">{duels.length} / {detail.rounds.length}</div>
+          <section aria-label="Side opening duel summary" className="ds-surface grid grid-cols-1 divide-y divide-gray-300 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+            <div className="p-16">
+              <div className="text-caption uppercase tracking-wide text-gray-600">Rounds with opening duel</div>
+              <div className="mt-4 text-subtitle tabular-nums text-gray-900">{duels.length} / {detail.rounds.length}</div>
             </div>
-            <div className="rounded-8 border border-gray-300 bg-gray-50 p-12">
-              <div className="text-gray-700">CT opening kills · Round win conversion</div>
-              <div className="mt-4 text-subtitle tabular-nums text-blue-600">
+            <div className="p-16">
+              <div className="text-caption uppercase tracking-wide text-gray-600">CT opening kills · Conversion</div>
+              <div className="mt-4 text-subtitle tabular-nums text-ct">
                 {sideBreakdown.ctCount} ({duels.length > 0 ? Math.round((sideBreakdown.ctCount / duels.length) * 100) : 0}%)
-                <span className="ml-8 text-body font-normal text-gray-700">
+                <span className="ml-8 text-caption font-normal text-gray-700">
                   · {sideBreakdown.ctCount > 0 ? `${Math.round((sideBreakdown.ctConverted / sideBreakdown.ctCount) * 100)}% won` : '—'}
                 </span>
               </div>
             </div>
-            <div className="rounded-8 border border-gray-300 bg-gray-50 p-12">
-              <div className="text-gray-700">T opening kills · Round win conversion</div>
-              <div className="mt-4 text-subtitle tabular-nums text-orange-500">
+            <div className="p-16">
+              <div className="text-caption uppercase tracking-wide text-gray-600">T opening kills · Conversion</div>
+              <div className="mt-4 text-subtitle tabular-nums text-terro">
                 {sideBreakdown.tCount} ({duels.length > 0 ? Math.round((sideBreakdown.tCount / duels.length) * 100) : 0}%)
-                <span className="ml-8 text-body font-normal text-gray-700">
+                <span className="ml-8 text-caption font-normal text-gray-700">
                   · {sideBreakdown.tCount > 0 ? `${Math.round((sideBreakdown.tConverted / sideBreakdown.tCount) * 100)}% won` : '—'}
                 </span>
               </div>
             </div>
           </section>
 
-          <section aria-label="Player opening duel leaderboard" className="overflow-auto rounded-8 border border-gray-300">
+          <section aria-label="Player opening duel leaderboard" className="overflow-auto rounded-8 border border-gray-300 bg-gray-100">
             <table className="w-full text-left">
-              <thead className="bg-gray-100">
+              <thead>
                 <tr>
                   <th className="p-8">Player</th>
                   <th className="p-8">Team</th>
@@ -216,14 +212,14 @@ export function OpeningDuelsStats() {
               <tbody>
                 {playerRows.map((row) => (
                   <tr key={row.steamid} className="border-t border-gray-300">
-                    <td className="p-8 font-medium">{row.name}</td>
+                    <td className="p-8 font-medium text-gray-900">{row.name}</td>
                     <td className="p-8 text-gray-700">{row.teamName}</td>
-                    <td className="p-8 text-right tabular-nums">{row.openingKills}</td>
-                    <td className="p-8 text-right tabular-nums">{row.openingDeaths}</td>
-                    <td className="p-8 text-right tabular-nums">{row.diff > 0 ? `+${row.diff}` : row.diff}</td>
-                    <td className="p-8 text-right tabular-nums">{row.attemptPct.toFixed(0)}%</td>
-                    <td className="p-8 text-right tabular-nums">{row.successPct !== null ? `${row.successPct.toFixed(0)}%` : '—'}</td>
-                    <td className="p-8 text-right tabular-nums">{row.conversionPct !== null ? `${row.conversionPct.toFixed(0)}%` : '—'}</td>
+                    <td className="p-8 text-right tabular-nums text-gray-900">{row.openingKills}</td>
+                    <td className="p-8 text-right tabular-nums text-gray-800">{row.openingDeaths}</td>
+                    <td className="p-8 text-right tabular-nums text-gray-900">{row.diff > 0 ? `+${row.diff}` : row.diff}</td>
+                    <td className="p-8 text-right tabular-nums text-gray-800">{row.attemptPct.toFixed(0)}%</td>
+                    <td className="p-8 text-right tabular-nums text-gray-800">{row.successPct !== null ? `${row.successPct.toFixed(0)}%` : '—'}</td>
+                    <td className="p-8 text-right tabular-nums text-gray-800">{row.conversionPct !== null ? `${row.conversionPct.toFixed(0)}%` : '—'}</td>
                     <td className="p-8 text-gray-700">{row.bestWeapon}</td>
                   </tr>
                 ))}
@@ -231,24 +227,24 @@ export function OpeningDuelsStats() {
             </table>
           </section>
 
-          <section aria-label="Round by round opening duels" className="rounded-8 border border-gray-300 p-12">
-            <h2 className="text-subtitle">Round-by-round opening eliminations</h2>
+          <section aria-label="Round by round opening duels" className="ds-surface p-16">
+            <h2 className="text-subtitle text-gray-900">Round-by-round opening eliminations</h2>
             <ol className="mt-8 divide-y divide-gray-300">
               {filteredDuels.map((d) => (
                 <li key={d.roundNumber} className="flex flex-wrap items-center gap-x-12 gap-y-4 py-8">
-                  <Link to={`/matches/${checksum}/rounds/${d.roundNumber}`} className="min-w-[74px] text-body-strong text-blue-600 underline">
+                  <Link to={`/matches/${checksum}/rounds/${d.roundNumber}`} className="ds-link min-w-[74px] text-body-strong">
                     Round {d.roundNumber}
                   </Link>
-                  <span className="tabular-nums text-gray-700">Tick {d.kill.tick}</span>
-                  <span>
-                    <strong>{d.kill.killerName}</strong> ({d.killerSideLabel})
-                    <span className="mx-6 text-gray-700">&gt;</span>
-                    <strong>{d.kill.victimName}</strong> ({d.victimSideLabel})
+                  <span className="ds-mono text-caption text-gray-700">Tick {d.kill.tick}</span>
+                  <span className="inline-flex items-center gap-6 text-gray-900">
+                    <span><strong>{d.kill.killerName}</strong> ({d.killerSideLabel})</span>
+                    <IconArrowRight size={13} className="text-gray-600" />
+                    <span><strong>{d.kill.victimName}</strong> ({d.victimSideLabel})</span>
                   </span>
-                  <span className="rounded bg-gray-100 px-6 py-2 text-small text-gray-700">{d.kill.weaponName}</span>
+                  <span className="ds-pill text-caption">{d.kill.weaponName}</span>
                   <Link
                     to={`/matches/${checksum}/viewer-2d/${d.roundNumber}?tick=${d.kill.tick}`}
-                    className="ml-auto text-small text-blue-600 underline"
+                    className="ds-link ml-auto text-caption"
                   >
                     Open in 2D Viewer
                   </Link>
@@ -314,92 +310,109 @@ export function OpeningDuelsMapLoader() {
 
   return (
     <Content>
-      <div className="mb-12 flex flex-wrap items-end justify-between gap-12">
+      <div className="ds-surface mb-12 flex flex-wrap items-center justify-between gap-12 p-16">
         <div>
-          <h1 className="text-title">Opening duels map</h1>
-          <p className="mt-4 max-w-[760px] text-gray-700">
+          <h1 className="text-title text-gray-900">Opening duels map</h1>
+          <p className="mt-4 max-w-[700px] text-gray-700">
             Calibrated sightlines from opening killer (filled circle) to opening victim (cross) across recorded rounds.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-12">
-          <span className="text-gray-700 tabular-nums">{plotted.length} of {duels.length} duels with recorded coordinates</span>
+          <span className="ds-mono text-caption text-gray-700">{plotted.length} of {duels.length} duels with coordinates</span>
           {map && (
-            <label className="cursor-pointer rounded border border-gray-400 px-12 py-6 text-blue-600 hover:bg-gray-100">
+            <label className="ds-btn-secondary cursor-pointer">
               Choose local radar PNG
-              <input className="sr-only" type="file" accept="image/png" aria-label="Choose local radar PNG"
-                onChange={(e) => chooseRadar(e.target.files?.[0])} />
+              <input
+                className="sr-only"
+                type="file"
+                accept="image/png"
+                aria-label="Choose local radar PNG"
+                onChange={(e) => chooseRadar(e.target.files?.[0])}
+              />
             </label>
           )}
         </div>
       </div>
 
-      {radarError && <p role="alert" className="mb-8 text-red-600">{radarError}</p>}
+      {radarError && <p role="alert" className="ds-banner-err mb-8 p-10 text-caption">{radarError}</p>}
 
       {!available ? (
-        <p role="status" className="rounded-8 border border-gray-300 p-16 text-gray-700">
-          Ordered death events are unavailable for this import.
-        </p>
+        <p role="status" className="ds-surface p-16 text-gray-700">Ordered death events are unavailable for this import.</p>
       ) : !map ? (
-        <p role="status" className="rounded-8 border border-gray-300 p-16 text-gray-700">
+        <p role="status" className="ds-surface p-16 text-gray-700">
           Map <strong>{detail.summary.mapName}</strong> has no verified CS2 radar calibration yet.
         </p>
       ) : (
         <div className="flex flex-col gap-16 lg:flex-row">
-          <div className="flex w-full shrink-0 flex-col gap-12 lg:w-[320px]">
+          <div className="ds-surface flex w-full shrink-0 flex-col gap-12 p-12 lg:w-[320px]">
             <div className="grid grid-cols-2 gap-8">
-              <label className="flex flex-col gap-4 text-gray-700">
+              <label className="flex flex-col gap-4 text-caption text-gray-700">
                 Winner side
-                <select aria-label="Winner side" value={sideFilter} onChange={(e) => setSideFilter(e.target.value as 'all' | 'CT' | 'T')}
-                  className="rounded-4 border border-gray-400 bg-gray-75 p-8">
+                <select
+                  aria-label="Winner side"
+                  value={sideFilter}
+                  onChange={(e) => setSideFilter(e.target.value as 'all' | 'CT' | 'T')}
+                  className="rounded-4 border border-gray-400 bg-gray-75 p-8 text-body"
+                >
                   <option value="all">Both</option>
                   <option value="CT">CT</option>
                   <option value="T">T</option>
                 </select>
               </label>
-              <label className="flex flex-col gap-4 text-gray-700">
+              <label className="flex flex-col gap-4 text-caption text-gray-700">
                 Player
-                <select aria-label="Player" value={playerFilter} onChange={(e) => setPlayerFilter(e.target.value)}
-                  className="rounded-4 border border-gray-400 bg-gray-75 p-8">
+                <select
+                  aria-label="Player"
+                  value={playerFilter}
+                  onChange={(e) => setPlayerFilter(e.target.value)}
+                  className="rounded-4 border border-gray-400 bg-gray-75 p-8 text-body"
+                >
                   <option value="all">All players</option>
                   {detail.players.map((p) => <option key={p.steamid} value={p.steamid}>{p.name}</option>)}
                 </select>
               </label>
             </div>
 
-            <div className="max-h-[420px] overflow-auto rounded-8 border border-gray-300">
+            <div className="max-h-[420px] flex-1 overflow-auto border-t border-gray-300 pt-8">
               {plotted.length === 0 ? (
-                <p className="p-16 text-gray-700">
+                <p className="p-12 text-gray-700">
                   {duels.length > 0
                     ? 'Player coordinates at kill ticks were not recorded for these opening duels.'
                     : 'No opening duels match these filters.'}
                 </p>
               ) : (
-                plotted.map((d) => (
-                  <button
-                    key={d.roundNumber}
-                    type="button"
-                    onClick={() => setSelectedRound(d.roundNumber)}
-                    className={`flex w-full flex-col gap-2 border-b border-gray-300 p-8 text-left hover:bg-gray-200 ${selected?.roundNumber === d.roundNumber ? 'border-l-2 border-l-orange-500 bg-orange-500/15' : ''}`}
-                  >
-                    <span className="text-body-strong">Round {d.roundNumber} · {d.kill.weaponName}</span>
-                    <span className="text-small text-gray-700">
-                      {d.kill.killerName} ({d.killerSideLabel}) &gt; {d.kill.victimName} ({d.victimSideLabel})
-                    </span>
-                  </button>
-                ))
+                <div className="flex flex-col gap-2">
+                  {plotted.map((d) => (
+                    <button
+                      key={d.roundNumber}
+                      type="button"
+                      onClick={() => setSelectedRound(d.roundNumber)}
+                      className={`flex w-full cursor-pointer flex-col gap-2 rounded-6 p-8 text-left transition-colors hover:bg-gray-200 ${
+                        selected?.roundNumber === d.roundNumber ? 'ds-selected-row' : ''
+                      }`}
+                    >
+                      <span className="text-body-strong text-gray-900">Round {d.roundNumber} · {d.kill.weaponName}</span>
+                      <span className="inline-flex items-center gap-4 text-caption text-gray-700">
+                        <span>{d.kill.killerName} ({d.killerSideLabel})</span>
+                        <IconArrowRight size={11} />
+                        <span>{d.kill.victimName} ({d.victimSideLabel})</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
 
             {selected && (
-              <div className="rounded-8 border border-gray-300 bg-gray-50 p-12">
-                <div className="text-body-strong">Round {selected.roundNumber} · Tick {selected.kill.tick}</div>
-                <p className="mt-4 text-gray-700">
+              <div className="border-t border-gray-300 pt-12">
+                <div className="ds-mono text-body-strong text-gray-900">Round {selected.roundNumber} · Tick {selected.kill.tick}</div>
+                <p className="mt-4 text-caption text-gray-700">
                   {selected.kill.killerName} ({selected.killerSideLabel}) eliminated {selected.kill.victimName} ({selected.victimSideLabel}) with {selected.kill.weaponName}
                   {selected.kill.distance > 0 ? ` (${selected.kill.distance.toFixed(1)}m)` : ''}.
                 </p>
                 <Link
                   to={`/matches/${checksum}/viewer-2d/${selected.roundNumber}?tick=${selected.kill.tick}`}
-                  className="mt-8 inline-block text-blue-600 underline"
+                  className="ds-link mt-8 inline-block text-caption"
                 >
                   Open exact tick in 2D Viewer
                 </Link>
@@ -407,15 +420,15 @@ export function OpeningDuelsMapLoader() {
             )}
           </div>
 
-          <div className="flex min-w-0 flex-1 items-center justify-center rounded-8 border border-gray-300 bg-[#161b22] p-12">
+          <div className="flex min-w-0 flex-1 items-center justify-center rounded-8 border border-gray-300 bg-[#0d1017] p-12">
             <svg viewBox="0 0 1024 1024" className="aspect-square w-full max-w-[660px]" role="img" aria-label="Opening duels map">
               {radarUrl ? (
                 <image href={radarUrl} width="1024" height="1024" />
               ) : (
                 <>
-                  <rect width="1024" height="1024" fill="#161b22" />
+                  <rect width="1024" height="1024" fill="#0d1017" />
                   {Array.from({ length: 17 }, (_, idx) => (
-                    <g key={idx} stroke={idx % 4 === 0 ? '#334155' : '#232c38'} strokeWidth={idx % 4 === 0 ? '2' : '1'}>
+                    <g key={idx} stroke={idx % 4 === 0 ? '#263147' : '#182030'} strokeWidth={idx % 4 === 0 ? '2' : '1'}>
                       <path d={`M ${idx * 64} 0 V 1024 M 0 ${idx * 64} H 1024`} />
                     </g>
                   ))}

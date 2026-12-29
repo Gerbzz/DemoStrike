@@ -1,7 +1,6 @@
 // Original CS Demo Manager requests are preserved at their existing call sites.
-// Wave 4C dispatches the ported offline queries directly to typed Tauri commands
-// backed by the unified WAL demostrike.sqlite schema, while keeping csdm_request
-// as the structured fallback for database connection checks and unported messages.
+// Dispatches ported offline queries directly to typed Tauri commands backed by
+// the unified WAL demostrike.sqlite schema, keeping csdm_request as the structured fallback.
 import { libraryPathKey } from './match-data';
 
 type Listener = (payload: unknown) => void;
@@ -33,7 +32,6 @@ export class WebSocketClient {
   private listeners = new Map<string, Set<Listener>>();
 
   public constructor(onConnectionSuccess: () => void, _onConnectionError: (event: CloseEvent) => void) {
-    // Bridge synthetic and Tauri-emitted server events into CSDM's listener bus.
     if (typeof window !== 'undefined') {
       window.addEventListener('demostrike:ws-message', (event: Event) => {
         const detail = (event as CustomEvent<{ name?: string; payload?: unknown }>).detail;
@@ -97,9 +95,8 @@ export class WebSocketClient {
       case 'fetch-player-sprays':
         return Promise.resolve([]);
       default: {
-        const request = invoke('csdm_request', { name: message.name, payload: message.payload });
+        const request = invoke('csdm_request', { name: message.name, payload: message.payload, libraryPath });
         if (message.name === 'connect-database') {
-          // The original database loader expects an error payload for this request.
           return request.catch((error) => ({ code: 1, message: String(error) }));
         }
         return request;

@@ -52,10 +52,6 @@ export function Weapons() {
     () => csdmMatch.kills.some((k) => k.isHeadshot) || csdmMatch.players.some((p) => p.headshotCount > 0),
     [csdmMatch.kills, csdmMatch.players],
   );
-  const hitgroupRecorded = useMemo(
-    () => csdmMatch.damages.some((d) => d.hitgroup > 0),
-    [csdmMatch.damages],
-  );
 
   const rows = useMemo<WeaponAggregate[]>(() => {
     const map = new Map<string, WeaponAggregate>();
@@ -143,92 +139,89 @@ export function Weapons() {
 
   return (
     <Content>
-      <div className="mb-12 flex flex-wrap items-end justify-between gap-12">
-        <div>
-          <h1 className="text-title">Weapons analysis</h1>
-          <p className="mt-4 max-w-[760px] text-gray-700">
-            Enemy eliminations, effective HP damage, and weapon-fire accuracy from recorded combat events. Team damage and self damage are excluded.
-            {!hitgroupRecorded && ' Per-limb hitgroups were not recorded by this import and are not fabricated.'}
-          </p>
-        </div>
+      <div className="mb-12">
+        <h1 className="text-title text-gray-900">Weapons analysis</h1>
+        <p className="mt-4 max-w-[740px] text-gray-700">
+          Enemy eliminations, effective HP damage, and weapon-fire accuracy from recorded combat events.
+        </p>
       </div>
 
-      <div className="mb-16 grid grid-cols-2 gap-8 sm:grid-cols-5">
-        <label className="flex flex-col gap-4 text-gray-700">
+      <div className="ds-panel mb-16 grid grid-cols-2 gap-8 p-12 sm:grid-cols-5">
+        <label className="flex flex-col gap-4 text-caption text-gray-700">
           Category
           <select aria-label="Weapon category" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value as WeaponCategory)}
-            className="rounded-4 border border-gray-400 bg-gray-75 p-8">
+            className="rounded-4 border border-gray-400 bg-gray-75 p-8 text-body">
             {(Object.keys(CATEGORY_LABELS) as WeaponCategory[]).map((key) => (
               <option key={key} value={key}>{CATEGORY_LABELS[key]}</option>
             ))}
           </select>
         </label>
-        <label className="flex flex-col gap-4 text-gray-700">
+        <label className="flex flex-col gap-4 text-caption text-gray-700">
           Round
           <select aria-label="Round" value={roundFilter} onChange={(e) => setRoundFilter(e.target.value)}
-            className="rounded-4 border border-gray-400 bg-gray-75 p-8">
+            className="rounded-4 border border-gray-400 bg-gray-75 p-8 text-body">
             <option value="all">All rounds</option>
             {detail.rounds.map((r) => <option key={r.roundNumber} value={String(r.roundNumber)}>Round {r.roundNumber}</option>)}
           </select>
         </label>
-        <label className="flex flex-col gap-4 text-gray-700">
+        <label className="flex flex-col gap-4 text-caption text-gray-700">
           Side
           <select aria-label="Side" value={sideFilter} onChange={(e) => setSideFilter(e.target.value)}
-            className="rounded-4 border border-gray-400 bg-gray-75 p-8">
+            className="rounded-4 border border-gray-400 bg-gray-75 p-8 text-body">
             <option value="all">Both sides</option>
             <option value="CT">CT</option>
             <option value="T">T</option>
           </select>
         </label>
-        <label className="flex flex-col gap-4 text-gray-700">
+        <label className="flex flex-col gap-4 text-caption text-gray-700">
           Team
           <select aria-label="Team" value={teamFilter} onChange={(e) => setTeamFilter(e.target.value)}
-            className="rounded-4 border border-gray-400 bg-gray-75 p-8">
+            className="rounded-4 border border-gray-400 bg-gray-75 p-8 text-body">
             <option value="all">All teams</option>
             {teamOptions.map((t) => <option key={t} value={t}>{t}</option>)}
           </select>
         </label>
-        <label className="flex flex-col gap-4 text-gray-700">
+        <label className="flex flex-col gap-4 text-caption text-gray-700">
           Player
           <select aria-label="Player" value={playerFilter} onChange={(e) => setPlayerFilter(e.target.value)}
-            className="rounded-4 border border-gray-400 bg-gray-75 p-8">
+            className="rounded-4 border border-gray-400 bg-gray-75 p-8 text-body">
             <option value="all">All players</option>
             {detail.players.map((p) => <option key={p.steamid} value={p.steamid}>{p.name}</option>)}
           </select>
         </label>
       </div>
 
-      <div className="mb-16 grid grid-cols-2 gap-12 sm:grid-cols-4">
-        <div className="rounded-8 border border-gray-300 bg-gray-50 p-12">
-          <div className="text-gray-700">Enemy kills</div>
-          <div className="mt-4 text-subtitle tabular-nums">{totals.kills}</div>
+      <div className="ds-surface mb-16 grid grid-cols-2 divide-y divide-gray-300 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+        <div className="p-14">
+          <div className="text-caption uppercase tracking-wide text-gray-600">Enemy kills</div>
+          <div className="mt-4 text-subtitle tabular-nums text-gray-900">{totals.kills}</div>
         </div>
-        <div className="rounded-8 border border-gray-300 bg-gray-50 p-12">
-          <div className="text-gray-700">Effective HP damage</div>
-          <div className="mt-4 text-subtitle tabular-nums">{totals.damage}</div>
+        <div className="p-14">
+          <div className="text-caption uppercase tracking-wide text-gray-600">Effective HP damage</div>
+          <div className="mt-4 text-subtitle tabular-nums text-gray-900">{totals.damage}</div>
         </div>
-        <div className="rounded-8 border border-gray-300 bg-gray-50 p-12">
-          <div className="text-gray-700">Shots fired</div>
-          <div className="mt-4 text-subtitle tabular-nums">{csdmMatch.shotsRecorded ? totals.shots : 'Unavailable'}</div>
+        <div className="p-14">
+          <div className="text-caption uppercase tracking-wide text-gray-600">Shots fired</div>
+          <div className="mt-4 text-subtitle tabular-nums text-gray-900">{csdmMatch.shotsRecorded ? totals.shots : '—'}</div>
         </div>
-        <div className="rounded-8 border border-gray-300 bg-gray-50 p-12">
-          <div className="text-gray-700">Overall hit accuracy</div>
-          <div className="mt-4 text-subtitle tabular-nums">
+        <div className="p-14">
+          <div className="text-caption uppercase tracking-wide text-gray-600">Overall hit accuracy</div>
+          <div className="mt-4 text-subtitle tabular-nums text-gray-900">
             {csdmMatch.shotsRecorded && totals.shots > 0
               ? `${Math.min(100, (totals.hits / totals.shots) * 100).toFixed(1)}%`
-              : 'Unavailable'}
+              : '—'}
           </div>
         </div>
       </div>
 
       {rows.length === 0 ? (
-        <p role="status" className="rounded-8 border border-gray-300 p-16 text-gray-700">
+        <p role="status" className="ds-surface p-16 text-gray-700">
           No weapon combat events match the selected filters.
         </p>
       ) : (
-        <div className="overflow-auto rounded-8 border border-gray-300">
+        <div className="overflow-auto rounded-8 border border-gray-300 bg-gray-100">
           <table className="w-full text-left">
-            <thead className="bg-gray-100">
+            <thead>
               <tr>
                 <th className="p-8">Weapon</th>
                 <th className="p-8">Category</th>
@@ -246,21 +239,21 @@ export function Weapons() {
                 const isFirearm = row.category !== 'utility' && row.category !== 'melee';
                 const accuracy = row.shots !== null && isFirearm && row.shots > 0
                   ? `${Math.min(100, (row.hits / row.shots) * 100).toFixed(1)}%`
-                  : row.shots === null ? 'Unavailable' : '—';
+                  : '—';
                 const hsPct = headshotRecorded && row.kills > 0
                   ? `${((row.headshotKills / row.kills) * 100).toFixed(0)}%`
-                  : headshotRecorded ? '0%' : 'Unavailable';
+                  : headshotRecorded ? '0%' : '—';
                 return (
                   <tr key={row.weaponName} className="border-t border-gray-300">
-                    <td className="p-8 font-medium">{row.weaponName}</td>
+                    <td className="p-8 font-medium text-gray-900">{row.weaponName}</td>
                     <td className="p-8 text-gray-700">{CATEGORY_LABELS[row.category]}</td>
-                    <td className="p-8 text-right tabular-nums">{row.kills}</td>
-                    <td className="p-8 text-right tabular-nums">{headshotRecorded ? row.headshotKills : 'Unavailable'}</td>
-                    <td className="p-8 text-right tabular-nums">{hsPct}</td>
-                    <td className="p-8 text-right tabular-nums">{row.effectiveDamage}</td>
-                    <td className="p-8 text-right tabular-nums">{row.hits}</td>
-                    <td className="p-8 text-right tabular-nums">{row.shots === null ? 'Unavailable' : isFirearm ? row.shots : '—'}</td>
-                    <td className="p-8 text-right tabular-nums">{accuracy}</td>
+                    <td className="p-8 text-right tabular-nums text-gray-900">{row.kills}</td>
+                    <td className="p-8 text-right tabular-nums text-gray-800">{headshotRecorded ? row.headshotKills : '—'}</td>
+                    <td className="p-8 text-right tabular-nums text-gray-800">{hsPct}</td>
+                    <td className="p-8 text-right tabular-nums text-gray-900">{row.effectiveDamage}</td>
+                    <td className="p-8 text-right tabular-nums text-gray-800">{row.hits}</td>
+                    <td className="p-8 text-right tabular-nums text-gray-800">{row.shots === null || !isFirearm ? '—' : row.shots}</td>
+                    <td className="p-8 text-right tabular-nums text-gray-800">{accuracy}</td>
                   </tr>
                 );
               })}

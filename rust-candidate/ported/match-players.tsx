@@ -9,27 +9,47 @@ import type { MatchDetail } from './match-data';
 
 type RecordedPlayer = MatchDetail['players'][number];
 type PlayerRow = Record<string, unknown> & {
-  steamid: string; name: string; kills: number | string; assists: number | string;
-  deaths: number | string; damage: number | string; team: string;
+  steamid: string;
+  name: string;
+  kills: number | string;
+  assists: number | string;
+  deaths: number | string;
+  damage: number | string;
+  team: string;
 };
 
-// Match the original CSDM scoreboard's sortable K/A/D/DMG table contract.
-// Only observed facts appear here; ratings and unverified source fields stay unavailable.
 const columns: Column<PlayerRow>[] = [
-  { id: 'name', accessor: 'name', headerText: 'Player', headerTooltip: 'Recorded player', width: 220,
-    allowHiding: false, Cell: ({ data }) => <Link className="text-blue-600 underline" to={encodeURIComponent(data.steamid)}>{data.name}</Link> },
-  { id: 'team', accessor: 'team', headerText: 'Team', headerTooltip: 'Observed Team A/B assignment', width: 76 },
-  { id: 'steamid', accessor: 'steamid', headerText: 'Steam ID', headerTooltip: 'Recorded Steam ID', width: 180 },
-  { id: 'kills', accessor: 'kills', headerText: 'K', headerTooltip: 'Observed enemy kills', width: 78, textAlign: 'right' },
-  { id: 'assists', accessor: 'assists', headerText: 'A', headerTooltip: 'Observed enemy assists', width: 78, textAlign: 'right' },
-  { id: 'deaths', accessor: 'deaths', headerText: 'D', headerTooltip: 'In-match deaths', width: 78, textAlign: 'right' },
-  { id: 'damage', accessor: 'damage', headerText: 'DMG', headerTooltip: 'Effective enemy health damage', width: 90, textAlign: 'right' },
+  {
+    id: 'name',
+    accessor: 'name',
+    headerText: 'Player',
+    headerTooltip: 'Recorded player',
+    width: 280,
+    allowHiding: false,
+    Cell: ({ data }) => (
+      <Link className="ds-link font-medium" to={encodeURIComponent(data.steamid)}>
+        {data.name}
+      </Link>
+    ),
+  },
+  { id: 'team', accessor: 'team', headerText: 'Team', headerTooltip: 'Observed Team A/B assignment', width: 100 },
+  { id: 'steamid', accessor: 'steamid', headerText: 'Steam ID', headerTooltip: 'Recorded Steam ID', width: 230 },
+  { id: 'kills', accessor: 'kills', headerText: 'K', headerTooltip: 'Observed enemy kills', width: 110, textAlign: 'right' },
+  { id: 'assists', accessor: 'assists', headerText: 'A', headerTooltip: 'Observed enemy assists', width: 110, textAlign: 'right' },
+  { id: 'deaths', accessor: 'deaths', headerText: 'D', headerTooltip: 'In-match deaths', width: 110, textAlign: 'right' },
+  { id: 'damage', accessor: 'damage', headerText: 'DMG', headerTooltip: 'Effective enemy health damage', width: 140, textAlign: 'right' },
 ];
 
 function playerRow(player: RecordedPlayer): PlayerRow {
-  return { steamid: player.steamid, name: player.name, team: player.combat?.stableTeam ?? '—',
-    kills: player.combat?.enemyKills ?? '-', assists: player.combat?.enemyAssists ?? '-',
-    deaths: player.combat?.deaths ?? '-', damage: player.combat?.effectiveEnemyHealthDamage ?? '-' };
+  return {
+    steamid: player.steamid,
+    name: player.name,
+    team: player.combat?.stableTeam ?? '—',
+    kills: player.combat?.enemyKills ?? '—',
+    assists: player.combat?.enemyAssists ?? '—',
+    deaths: player.combat?.deaths ?? '—',
+    damage: player.combat?.effectiveEnemyHealthDamage ?? '—',
+  };
 }
 
 export function MatchPlayers() {
@@ -37,54 +57,126 @@ export function MatchPlayers() {
   const { steamId } = useParams();
   const selected = steamId === undefined ? null : players.find((player) => player.steamid === steamId);
   const rows = useMemo(() => players.map(playerRow), [players]);
-  const table = useTable<PlayerRow>({ columns, data: rows,
-    getRowId: (player) => player.steamid, rowSelection: 'none',
-    sortedColumn: { id: 'kills', direction: 'desc' } });
-  if (steamId !== undefined && !selected) return <Content><p role="alert">This player is not recorded in the selected match.</p></Content>;
-  return <Content>
-    <h1 className="text-title">{selected ? selected.name : 'Recorded players'}</h1>
-    <p className="mt-4 text-gray-700">{fullCombatCoverage
-      ? 'DMG is effective enemy HP removed. Raw damage retains the demo value, including overkill. Team A/B follows observed match start and side switches when available.'
-      : 'Player identities are recorded. Individual combat statistics are unavailable in this library.'}</p>
-    {players.length === 0 ? <p className="mt-16">No players were recorded for this match.</p> : !selected ?
-      <div className="mt-16 h-[420px] min-w-0 overflow-hidden rounded-8 border border-gray-300" aria-label="Recorded player scoreboard">
-        <Table table={table} />
-      </div> :
-      <div className="mt-16 shrink-0 overflow-auto rounded-8 border border-gray-300">
-        <table className="w-full text-left"><thead className="bg-gray-100"><tr>
-          <th className="p-8">Player</th><th className="p-8">Team</th><th className="p-8">Steam ID</th>
-          <th className="p-8 text-right">Enemy kills</th><th className="p-8 text-right">Assists</th>
-          <th className="p-8 text-right">Deaths</th><th className="p-8 text-right">Effective DMG</th><th className="p-8 text-right">Raw DMG</th>
-        </tr></thead><tbody>{(selected ? [selected] : players).map((player) => <tr key={player.steamid} className="border-t border-gray-300">
-          <td className="p-8">{selected ? player.name : <Link className="text-blue-600 underline" to={encodeURIComponent(player.steamid)}>{player.name}</Link>}</td>
-          <td className="p-8">{player.combat?.stableTeam ?? '—'}</td>
-          <td className="p-8 select-text">{player.steamid}</td>
-          <td className="p-8 text-right tabular-nums">{player.combat?.enemyKills ?? '-'}</td>
-          <td className="p-8 text-right tabular-nums">{player.combat?.enemyAssists ?? '-'}</td>
-          <td className="p-8 text-right tabular-nums">{player.combat?.deaths ?? '-'}</td>
-          <td className="p-8 text-right tabular-nums">{player.combat?.effectiveEnemyHealthDamage ?? '—'}</td>
-          <td className="p-8 text-right tabular-nums">{player.combat?.enemyHealthDamage ?? '—'}</td>
-        </tr>)}</tbody></table>
-      </div>}
-    {selected?.combat && <section className="mt-24 shrink-0" aria-label="Player rounds">
-      <h2 className="text-subtitle">Round by round</h2>
-      <div className="mt-12 overflow-auto rounded-8 border border-gray-300">
-        <table className="w-full text-left"><thead className="bg-gray-100"><tr>
-          <th className="p-8">Round</th><th className="p-8">Team</th><th className="p-8">Observed side</th>
-          <th className="p-8 text-right">Enemy kills</th><th className="p-8 text-right">Assists</th>
-          <th className="p-8 text-right">Deaths</th><th className="p-8 text-right">Effective DMG</th><th className="p-8 text-right">Raw DMG</th>
-        </tr></thead><tbody>{selected.combat.rounds.map((round) => <tr key={round.roundNumber} className="border-t border-gray-300">
-          <td className="p-8">{round.roundNumber}</td><td className="p-8">{round.stableTeam ?? '—'}</td><td className="p-8">{round.side ?? 'Unavailable'}</td>
-          <td className="p-8 text-right tabular-nums">{round.enemyKills ?? '-'}</td>
-          <td className="p-8 text-right tabular-nums">{round.enemyAssists ?? '-'}</td>
-          <td className="p-8 text-right tabular-nums">{round.deaths}</td>
-          <td className="p-8 text-right tabular-nums">{round.effectiveEnemyHealthDamage ?? '—'}</td>
-          <td className="p-8 text-right tabular-nums">{round.enemyHealthDamage ?? '—'}</td>
-        </tr>)}</tbody></table>
+  const table = useTable<PlayerRow>({
+    columns,
+    data: rows,
+    getRowId: (player) => player.steamid,
+    rowSelection: 'none',
+    sortedColumn: { id: 'kills', direction: 'desc' },
+  });
+
+  if (steamId !== undefined && !selected) {
+    return (
+      <Content>
+        <div className="ds-surface max-w-[520px] p-20" role="alert">
+          <p className="text-body-strong text-gray-900">This player is not recorded in the selected match.</p>
+          <Link to=".." relative="path" className="ds-btn-secondary mt-12 inline-flex no-underline">All players</Link>
+        </div>
+      </Content>
+    );
+  }
+
+  return (
+    <Content>
+      <div className="flex flex-wrap items-center justify-between gap-12">
+        <div>
+          <h1 className="text-title text-gray-900">{selected ? selected.name : 'Recorded players'}</h1>
+          <p className="mt-4 max-w-[740px] text-gray-700">
+            {fullCombatCoverage
+              ? 'DMG measures effective enemy HP removed; raw damage retains total hit values including overkill.'
+              : 'Player identities are recorded. Per-player combat statistics were not included in this import.'}
+          </p>
+        </div>
+        {selected && (
+          <Link to=".." relative="path" className="ds-btn-secondary no-underline">
+            All players
+          </Link>
+        )}
       </div>
-    </section>}
-    {selected && <Link to=".." relative="path" className="mt-16 shrink-0 text-blue-600 underline">All players</Link>}
-  </Content>;
+
+      {players.length === 0 ? (
+        <p className="mt-16 text-gray-700">No players were recorded for this match.</p>
+      ) : !selected ? (
+        <div
+          className="mt-16 h-[clamp(340px,52vh,640px)] min-w-0 overflow-hidden rounded-8 border border-gray-300 bg-gray-100"
+          aria-label="Recorded player scoreboard"
+        >
+          <Table table={table} />
+        </div>
+      ) : (
+        <div className="mt-16 shrink-0 overflow-auto rounded-8 border border-gray-300 bg-gray-100">
+          <table className="w-full text-left">
+            <thead>
+              <tr>
+                <th className="p-8">Player</th>
+                <th className="p-8">Team</th>
+                <th className="p-8">Steam ID</th>
+                <th className="p-8 text-right">Enemy kills</th>
+                <th className="p-8 text-right">Assists</th>
+                <th className="p-8 text-right">Deaths</th>
+                <th className="p-8 text-right">Effective DMG</th>
+                <th className="p-8 text-right">Raw DMG</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[selected].map((player) => (
+                <tr key={player.steamid} className="border-t border-gray-300">
+                  <td className="p-8 font-medium text-gray-900">{player.name}</td>
+                  <td className="p-8 text-gray-800">{player.combat?.stableTeam ?? '—'}</td>
+                  <td className="ds-mono p-8 text-caption text-gray-700">{player.steamid}</td>
+                  <td className="p-8 text-right tabular-nums text-gray-900">{player.combat?.enemyKills ?? '—'}</td>
+                  <td className="p-8 text-right tabular-nums text-gray-900">{player.combat?.enemyAssists ?? '—'}</td>
+                  <td className="p-8 text-right tabular-nums text-gray-900">{player.combat?.deaths ?? '—'}</td>
+                  <td className="p-8 text-right tabular-nums text-gray-900">{player.combat?.effectiveEnemyHealthDamage ?? '—'}</td>
+                  <td className="p-8 text-right tabular-nums text-gray-700">{player.combat?.enemyHealthDamage ?? '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {selected?.combat && (
+        <section className="mt-24 shrink-0" aria-label="Player rounds">
+          <h2 className="text-subtitle text-gray-900">Round by round</h2>
+          <div className="mt-12 overflow-auto rounded-8 border border-gray-300 bg-gray-100">
+            <table className="w-full text-left">
+              <thead>
+                <tr>
+                  <th className="p-8">Round</th>
+                  <th className="p-8">Team</th>
+                  <th className="p-8">Observed side</th>
+                  <th className="p-8 text-right">Enemy kills</th>
+                  <th className="p-8 text-right">Assists</th>
+                  <th className="p-8 text-right">Deaths</th>
+                  <th className="p-8 text-right">Effective DMG</th>
+                  <th className="p-8 text-right">Raw DMG</th>
+                </tr>
+              </thead>
+              <tbody>
+                {selected.combat.rounds.map((round) => (
+                  <tr key={round.roundNumber} className="border-t border-gray-300">
+                    <td className="p-8 tabular-nums text-gray-900">R{round.roundNumber}</td>
+                    <td className="p-8 text-gray-800">{round.stableTeam ?? '—'}</td>
+                    <td className="p-8">
+                      <span className={round.side === 'CT' ? 'text-ct font-semibold' : round.side === 'T' ? 'text-terro font-semibold' : 'text-gray-700'}>
+                        {round.side ?? '—'}
+                      </span>
+                    </td>
+                    <td className="p-8 text-right tabular-nums text-gray-900">{round.enemyKills ?? '—'}</td>
+                    <td className="p-8 text-right tabular-nums text-gray-900">{round.enemyAssists ?? '—'}</td>
+                    <td className="p-8 text-right tabular-nums text-gray-900">{round.deaths}</td>
+                    <td className="p-8 text-right tabular-nums text-gray-900">{round.effectiveEnemyHealthDamage ?? '—'}</td>
+                    <td className="p-8 text-right tabular-nums text-gray-700">{round.enemyHealthDamage ?? '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+    </Content>
+  );
 }
 
 export const MatchPlayersLoader = MatchPlayers;

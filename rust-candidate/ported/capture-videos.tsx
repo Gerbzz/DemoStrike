@@ -1,23 +1,26 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { Content } from 'csdm/ui/components/content';
-import { Button } from 'csdm/ui/components/buttons/button';
 import { describe, invoke, libraryPathKey } from './match-data';
-import type { RenderJobRecord } from './csdm-types';
+import type { RenderJobRecord, UtilityEventSummaryRecord } from './csdm-types';
 import {
   assembleAndOpenFilmStrike,
   describeWindowsServiceState,
   hasTauriHost,
+  locateFilmStrike,
   openInFilmStrike,
   PreflightStatusPill,
   useCapturePreflight,
 } from './dcn-studio';
 import type {
   AssembleAndOpenResult,
+  BatchCaptureJobDetail,
   BatchCaptureJobRecord,
   BatchRecoveryReport,
+  LocatedFilmStrike,
   OpenFilmStrikeResult,
 } from './dcn-studio';
+import { IconExternal, IconFilm, IconFolder, IconRadar, IconRefresh } from './ds-icons';
 
 function statusPillClass(status: string): string {
   switch (status.toLowerCase()) {
@@ -40,24 +43,36 @@ function statusPillClass(status: string): string {
   }
 }
 
+const UTILITY_SHORT: Record<string, string> = {
+  smoke: 'Smoke',
+  flash: 'Flash',
+  he: 'HE',
+  molotov: 'Molotov',
+  incendiary: 'Incendiary',
+  decoy: 'Decoy',
+};
+
 export function Videos() {
   const [stagedJobs, setStagedJobs] = useState<RenderJobRecord[]>([]);
   const [batchJobs, setBatchJobs] = useState<BatchCaptureJobRecord[]>([]);
+  const [eventSummaryById, setEventSummaryById] = useState<Record<number, UtilityEventSummaryRecord>>({});
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>('');
   const [actionBusyId, setActionBusyId] = useState<number | 'recover' | null>(null);
+  const [radarBusyId, setRadarBusyId] = useState<number | null>(null);
+  const [radarNotice, setRadarNotice] = useState('');
   const [recoveryReports, setRecoveryReports] = useState<BatchRecoveryReport[] | null>(null);
   const [projectPathInput, setProjectPathInput] = useState('');
   const [filmStrikeBusy, setFilmStrikeBusy] = useState(false);
   const [filmStrikeError, setFilmStrikeError] = useState('');
   const [filmStrikeResult, setFilmStrikeResult] = useState<OpenFilmStrikeResult | null>(null);
+  const [filmStrikeInfo, setFilmStrikeInfo] = useState<LocatedFilmStrike | null>(null);
   const [assembledResult, setAssembledResult] = useState<AssembleAndOpenResult | null>(null);
 
   const libraryPath = localStorage.getItem(libraryPathKey) || null;
   const { preflight, refreshPreflight } = useCapturePreflight(libraryPath ?? '');
 
   const loadJobs = useCallback(async () => {
-    setLoading(true);
     setError('');
     if (!hasTauriHost()) {
       setStagedJobs([]);
@@ -66,12 +81,18 @@ export function Videos() {
       return;
     }
     try {
-      const [staged, batch] = await Promise.all([
+      const [staged, batch, events] = await Promise.all([
         invoke<RenderJobRecord[]>('csdm_list_utility_capture_jobs', { libraryPath }).catch(() => []),
         invoke<BatchCaptureJobRecord[]>('csdm_list_capture_jobs').catch(() => []),
+        invoke<UtilityEventSummaryRecord[]>('csdm_list_utility_events', { filter: null, libraryPath }).catch(() => []),
       ]);
       setStagedJobs(Array.isArray(staged) ? staged : []);
       setBatchJobs(Array.isArray(batch) ? batch : []);
+      if (Array.isArray(events)) {
+        const mapped: Record<number, UtilityEventSummaryRecord> = {};
+        for (const ev of events) mapped[ev.id] = ev;
+        setEventSummaryById(mapped);
+      }
     } catch (failure) {
       setError(describe(failure));
     } finally {
@@ -81,9 +102,26 @@ export function Videos() {
 
   useEffect(() => {
     void loadJobs();
+    if (hasTauriHost()) {
+      void locateFilmStrike().then(setFilmStrikeInfo).catch(() => setFilmStrikeInfo(null));
+    }
   }, [loadJobs]);
 
-  const runBatchAction = async (jobId: number, command: 'csdm_pause_capture_job' | 'csdm_resume_capture_job' | 'csdm_cancel_capture_job') => {
+  // Live polling only while a batch or staged job is actively queued or running (zero idle churn).
+  const hasActiveJobs =
+    batchJobs.some((j) => j.status === 'queued' || j.status === 'running')
+    || stagedJobs.some((j) => j.status === 'queued' || j.status === 'running');
+
+  useEffect(() => {
+    if (!hasActiveJobs) return;
+    const timer = window.setInterval(() => void loadJobs(), 2500);
+    return () => window.clearInterval(timer);
+  }, [hasActiveJobs, loadJobs]);
+
+  const runBatchAction = async (
+    jobId: number,
+    command: 'csdm_pause_capture_job' | 'csdm_resume_capture_job' | 'csdm_cancel_capture_job',
+  ) => {
     setActionBusyId(jobId);
     setError('');
     try {
@@ -111,6 +149,20 @@ export function Videos() {
     }
   };
 
+  const handleBrowseProject = async () => {
+    setFilmStrikeError('');
+    try {
+      const picked = await invoke<string | null>('csdm_choose_file', {
+        title: 'Choose FilmStrike project',
+        filterName: 'FilmStrike or ClipStrike project',
+        extensions: ['fcproj', 'cstrike'],
+      });
+      if (picked) setProjectPathInput(picked);
+    } catch (failure) {
+      setFilmStrikeError(describe(failure));
+    }
+  };
+
   const handleOpenFilmStrike = async () => {
     const trimmed = projectPathInput.trim();
     if (!trimmed || filmStrikeBusy) return;
@@ -127,20 +179,79 @@ export function Videos() {
     }
   };
 
-  const handleAssembleBatchJob = async (jobId: number) => {
+  const handleAssembleBatchJob = async (job: BatchCaptureJobRecord) => {
     if (actionBusyId !== null) return;
-    setActionBusyId(jobId);
+    setActionBusyId(job.id);
     setFilmStrikeError('');
     setAssembledResult(null);
     try {
-      const assembled = await assembleAndOpenFilmStrike(jobId, 1200, true);
-      setAssembledResult(assembled);
-      setProjectPathInput(assembled.projectPath);
+      const detail = await invoke<BatchCaptureJobDetail>('csdm_get_capture_job', { jobId: job.id });
+      const firstEventId = detail.items[0]?.eventId ?? detail.radar[0]?.eventId;
+      if (typeof firstEventId !== 'number') {
+        throw new Error(`Capture job #${job.id} has no recorded utility event IDs to assemble.`);
+      }
+      const result = await assembleAndOpenFilmStrike({
+        databasePath: libraryPath,
+        captureJobId: job.id,
+        matchId: job.matchId,
+        eventId: firstEventId,
+        lineupHoldMs: 1200,
+        openEditor: true,
+      });
+      setAssembledResult(result);
+      setProjectPathInput(result.assembled.projectPath);
     } catch (failure) {
       setFilmStrikeError(describe(failure));
     } finally {
       setActionBusyId(null);
     }
+  };
+
+  const handleRenderRadarPip = async (job: BatchCaptureJobRecord) => {
+    if (radarBusyId !== null) return;
+    setRadarBusyId(job.id);
+    setError('');
+    setRadarNotice('');
+    try {
+      const detail = await invoke<BatchCaptureJobDetail>('csdm_get_capture_job', { jobId: job.id });
+      const firstEventId = detail.radar[0]?.eventId ?? detail.items[0]?.eventId;
+      if (typeof firstEventId !== 'number') {
+        throw new Error(`Capture job #${job.id} has no event queued for radar PiP rendering.`);
+      }
+      await invoke('csdm_render_radar_pip', {
+        payload: {
+          jobId: job.id,
+          eventId: firstEventId,
+          lineupHoldMs: 1200,
+        },
+      });
+      setRadarNotice(`Rendered radar PiP overlay for job #${job.id} (event #${firstEventId}).`);
+      await loadJobs();
+    } catch (failure) {
+      setError(describe(failure));
+    } finally {
+      setRadarBusyId(null);
+    }
+  };
+
+  const revealOutputDir = async (dir: string) => {
+    setError('');
+    try {
+      await invoke<boolean>('csdm_reveal_path', { path: dir });
+    } catch (failure) {
+      setError(describe(failure));
+    }
+  };
+
+  const formatThrowSummary = (eventIds: number[]): string => {
+    if (eventIds.length === 0) return '—';
+    const labels = eventIds.slice(0, 3).map((id) => {
+      const meta = eventSummaryById[id];
+      if (!meta) return `Throw #${id}`;
+      const kind = UTILITY_SHORT[meta.utilityType] ?? meta.utilityType;
+      return `${meta.mapName} · R${meta.roundNumber} ${kind} (${meta.throwerName})`;
+    });
+    return eventIds.length > 3 ? `${labels.join('; ')} +${eventIds.length - 3} more` : labels.join('; ');
   };
 
   return (
@@ -151,8 +262,8 @@ export function Videos() {
             <h1 className="text-title text-gray-900">Capture queue</h1>
             <PreflightStatusPill preflight={preflight} onRefresh={() => void refreshPreflight()} />
           </div>
-          <p className="mt-4 max-w-[760px] text-gray-700">
-            CsThrowBack 3-take HLAE capture queue (`player_pov`, `third_person_reference`, `projectile`), live Windows CFA preflight diagnostics, and direct FilmStrike handoff.
+          <p className="mt-4 max-w-[740px] text-gray-700">
+            Supervised 3-take HLAE recording queue (player POV, third-person reference, and projectile camera), live Windows Controlled Folder Access diagnostics, and direct FilmStrike handoff.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-8">
@@ -165,17 +276,27 @@ export function Videos() {
           >
             {actionBusyId === 'recover' ? 'Recovering...' : 'Recover queue'}
           </button>
-          <Button onClick={() => { void loadJobs(); void refreshPreflight(); }}>Refresh queue</Button>
+          <button
+            type="button"
+            onClick={() => {
+              void loadJobs();
+              void refreshPreflight();
+            }}
+            className="ds-btn-secondary"
+          >
+            <IconRefresh size={14} />
+            <span>Refresh</span>
+          </button>
         </div>
       </div>
 
       {/* Live Preflight & Fallback Capability Panel */}
       <section aria-label="Capture preflight status" className="ds-panel mb-16 p-16">
         <div className="flex flex-wrap items-center justify-between gap-8">
-          <h2 className="text-subtitle text-gray-900">HLAE &amp; Windows Preflight</h2>
+          <h2 className="text-subtitle text-gray-900">Environment preflight</h2>
           {preflight.fallback && (
             <span className="ds-mono text-caption text-gray-700">
-              Fallback: {preflight.fallback.providerName} ({preflight.fallback.singlePovOnly ? 'single player_pov only' : 'multi-cam'})
+              Fallback: {preflight.fallback.providerName} ({preflight.fallback.singlePovOnly ? 'single player POV only' : 'multi-cam'})
             </span>
           )}
         </div>
@@ -195,26 +316,26 @@ export function Videos() {
             </span>
           </div>
         )}
-        <p className="mt-6 text-gray-700">
-          {preflight.cfa?.summary ?? (preflight.error || 'Probing read-only HLAE, FACEIT, and Windows Controlled Folder Access preflight...')}
+        <p className="mt-8 text-gray-700">
+          {preflight.cfa?.summary ?? (preflight.error || 'Checking HLAE, FACEIT, and Windows Controlled Folder Access...')}
         </p>
         {preflight.capture && preflight.capture.issues.length > 0 && (
-          <ul role="alert" className="mt-8 list-disc space-y-4 rounded-4 border border-red-500/40 bg-red-500/10 p-10 pl-24 text-caption text-red-400">
+          <ul role="alert" className="ds-banner-err mt-8 list-disc space-y-4 p-10 pl-24 text-caption">
             {preflight.capture.issues.map((issue, idx) => (
               <li key={idx}>{issue}</li>
             ))}
           </ul>
         )}
         {preflight.capture && preflight.capture.warnings.length > 0 && (
-          <ul className="mt-8 list-disc space-y-4 rounded-4 border border-orange-500/30 bg-orange-500/10 p-10 pl-24 text-caption text-orange-300">
+          <ul className="ds-banner-warn mt-8 list-disc space-y-4 p-10 pl-24 text-caption">
             {preflight.capture.warnings.map((warning, idx) => (
               <li key={idx}>{warning}</li>
             ))}
           </ul>
         )}
         {preflight.cfa && preflight.cfa.remediationSteps.length > 0 && (
-          <details className="mt-8 rounded-4 border border-orange-500/30 bg-orange-500/10 p-10">
-            <summary className="cursor-pointer font-medium text-orange-400">
+          <details className="ds-banner-warn mt-8 p-10">
+            <summary className="cursor-pointer font-medium">
               Show Controlled Folder Access remediation steps ({preflight.cfa.remediationSteps.length})
             </summary>
             <ul className="mt-8 list-disc space-y-4 pl-20 text-caption text-gray-800">
@@ -226,9 +347,10 @@ export function Videos() {
         )}
       </section>
 
-      {error && <p role="alert" className="mb-12 rounded-8 border border-red-500/40 bg-red-500/10 p-10 text-red-400">{error}</p>}
+      {error && <p role="alert" className="ds-banner-err mb-12 p-12 text-body">{error}</p>}
+      {radarNotice && <p role="status" className="ds-banner-ok mb-12 p-12 text-body">{radarNotice}</p>}
       {recoveryReports !== null && (
-        <div role="status" className="mb-12 rounded-8 border border-green-500/40 bg-green-500/10 p-10 text-gray-900">
+        <div role="status" className="ds-banner-ok mb-12 p-12 text-body">
           <strong>Queue recovery complete:</strong>{' '}
           {recoveryReports.length === 0
             ? 'No interrupted capture jobs needed reconciliation.'
@@ -236,12 +358,15 @@ export function Videos() {
         </div>
       )}
 
-      {/* Wave 5A Resumable Batch Capture Queue */}
+      {/* Resumable Batch Capture Queue */}
       {batchJobs.length > 0 && (
         <section aria-label="Resumable batch capture jobs" className="mb-20">
           <div className="mb-8 flex items-center justify-between">
-            <h2 className="text-subtitle text-gray-900">HLAE 3-Take Batch Jobs</h2>
-            <span className="ds-mono text-caption text-gray-700">{batchJobs.length} job(s)</span>
+            <h2 className="text-subtitle text-gray-900">HLAE 3-take batch jobs</h2>
+            <span className="ds-mono text-caption text-gray-700">
+              {batchJobs.length} {batchJobs.length === 1 ? 'job' : 'jobs'}
+              {hasActiveJobs ? ' · updating live' : ''}
+            </span>
           </div>
           <div className="overflow-auto rounded-8 border border-gray-300 bg-gray-100">
             <table className="w-full text-left">
@@ -252,7 +377,7 @@ export function Videos() {
                   <th className="p-8">Tier</th>
                   <th className="p-8">Status</th>
                   <th className="p-8">Progress</th>
-                  <th className="p-8">Job root</th>
+                  <th className="p-8">Output folder</th>
                   <th className="p-8 text-right">Controls</th>
                 </tr>
               </thead>
@@ -260,25 +385,10 @@ export function Videos() {
                 {batchJobs.map((job) => {
                   const pct = job.totalItems > 0 ? Math.round((job.finishedItems / job.totalItems) * 100) : 0;
                   const busy = actionBusyId === job.id;
-                  const handleAssembleBatchJob = async (jobId: number) => {
-    if (actionBusyId !== null) return;
-    setActionBusyId(jobId);
-    setFilmStrikeError('');
-    setAssembledResult(null);
-    try {
-      const assembled = await assembleAndOpenFilmStrike(jobId, 1200, true);
-      setAssembledResult(assembled);
-      setProjectPathInput(assembled.projectPath);
-    } catch (failure) {
-      setFilmStrikeError(describe(failure));
-    } finally {
-      setActionBusyId(null);
-    }
-  };
-
-  return (
+                  const radarBusy = radarBusyId === job.id;
+                  return (
                     <tr key={job.id} className="border-t border-gray-300">
-                      <td className="p-8 font-medium tabular-nums text-gray-900">#{job.id}</td>
+                      <td className="ds-mono p-8 font-medium text-gray-900">#{job.id}</td>
                       <td className="p-8 text-gray-900">{job.throwerName}</td>
                       <td className="p-8">
                         <span className="ds-pill ds-mono">{job.runtimeTier}</span>
@@ -291,34 +401,64 @@ export function Videos() {
                           <div className="h-[6px] flex-1 overflow-hidden rounded-full bg-gray-300">
                             <div className="h-full bg-orange-500" style={{ width: `${pct}%` }} />
                           </div>
-                          <span className="ds-mono text-caption text-gray-800">{job.finishedItems}/{job.totalItems}</span>
+                          <span className="ds-mono text-caption text-gray-800">
+                            {job.finishedItems}/{job.totalItems}
+                          </span>
                         </div>
                       </td>
-                      <td className="ds-mono p-8 break-all text-caption text-gray-700 select-text">{job.jobRoot}</td>
+                      <td className="ds-mono break-all p-8 text-caption text-gray-700">{job.jobRoot}</td>
                       <td className="p-8 text-right">
-                        <div className="flex justify-end gap-6">
+                        <div className="flex flex-nowrap items-center justify-end gap-6 whitespace-nowrap">
                           {(job.status === 'queued' || job.status === 'running') && (
-                            <button type="button" disabled={busy} onClick={() => void runBatchAction(job.id, 'csdm_pause_capture_job')} className="ds-btn-secondary py-2 text-caption">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void runBatchAction(job.id, 'csdm_pause_capture_job')}
+                              className="ds-btn-secondary py-4 text-caption"
+                            >
                               Pause
                             </button>
                           )}
                           {(job.status === 'paused' || job.status === 'partially_completed' || job.status === 'failed') && (
-                            <button type="button" disabled={busy} onClick={() => void runBatchAction(job.id, 'csdm_resume_capture_job')} className="ds-btn-strike py-2 text-caption">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void runBatchAction(job.id, 'csdm_resume_capture_job')}
+                              className="ds-btn-strike py-4 text-caption"
+                            >
                               Resume
+                            </button>
+                          )}
+                          {job.status !== 'canceled' && (
+                            <button
+                              type="button"
+                              disabled={radarBusy}
+                              onClick={() => void handleRenderRadarPip(job)}
+                              title="Render or retry the 2D radar picture-in-picture clip"
+                              className="ds-btn-secondary py-4 text-caption"
+                            >
+                              <IconRadar size={13} />
+                              <span>{radarBusy ? 'Rendering...' : 'Radar PiP'}</span>
                             </button>
                           )}
                           {job.status === 'completed' && (
                             <button
                               type="button"
                               disabled={busy}
-                              onClick={() => void handleAssembleBatchJob(job.id)}
-                              className="ds-btn-strike py-2 text-caption"
+                              onClick={() => void handleAssembleBatchJob(job)}
+                              className="ds-btn-strike py-4 text-caption"
                             >
-                              {busy ? 'Assembling...' : 'Assemble in FilmStrike'}
+                              <IconFilm size={13} />
+                              <span>{busy ? 'Assembling...' : 'Assemble in FilmStrike'}</span>
                             </button>
                           )}
                           {job.status !== 'completed' && job.status !== 'canceled' && (
-                            <button type="button" disabled={busy} onClick={() => void runBatchAction(job.id, 'csdm_cancel_capture_job')} className="ds-btn-ghost py-2 text-caption text-red-400">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void runBatchAction(job.id, 'csdm_cancel_capture_job')}
+                              className="ds-btn-danger py-4 text-caption"
+                            >
                               Cancel
                             </button>
                           )}
@@ -333,10 +473,10 @@ export function Videos() {
         </section>
       )}
 
-      {/* Staged Utility Render Jobs */}
+      {/* Staged Utility Capture Jobs */}
       <section aria-label="Staged utility capture jobs" className="mb-20">
         <div className="mb-8 flex items-center justify-between">
-          <h2 className="text-subtitle text-gray-900">Staged Utility Capture Jobs</h2>
+          <h2 className="text-subtitle text-gray-900">Staged utility capture jobs</h2>
           <span className="ds-mono text-caption text-gray-700">{stagedJobs.length} staged</span>
         </div>
 
@@ -346,11 +486,11 @@ export function Videos() {
           <div role="status" className="ds-surface p-24">
             <h3 className="text-subtitle text-gray-900">No utility capture jobs queued</h3>
             <p className="mt-8 max-w-[640px] text-gray-700">
-              Open any match in your DemoStrike managed library, navigate to <strong>Utility</strong> or <strong>Grenade finder</strong>, and click <strong>Queue for Capture</strong> to stage 3-take utility recordings.
+              Open any match in your DemoStrike managed library, open <strong>Utility</strong> or <strong>Grenade finder</strong>, and click <strong>Queue for Capture</strong> to stage 3-take utility recordings.
             </p>
             <div className="mt-12 flex flex-wrap gap-8">
               <Link to="/matches" className="ds-btn-strike no-underline">Go to Matches</Link>
-              <Link to="/demos" className="ds-btn-secondary no-underline">Browse Local Demos</Link>
+              <Link to="/demos" className="ds-btn-secondary no-underline">Browse Demo Folders</Link>
             </div>
           </div>
         ) : (
@@ -361,26 +501,70 @@ export function Videos() {
                   <th className="p-8">Job</th>
                   <th className="p-8">Status</th>
                   <th className="p-8 text-right">Throws</th>
-                  <th className="p-8">Event IDs</th>
-                  <th className="p-8">Output directory</th>
-                  <th className="p-8">Created</th>
+                  <th className="p-8">Queued throws</th>
+                  <th className="p-8">Output folder</th>
+                  <th className="p-8 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {stagedJobs.map((job) => (
-                  <tr key={job.id} className="border-t border-gray-300">
-                    <td className="p-8 font-medium tabular-nums text-gray-900">#{job.id}</td>
-                    <td className="p-8">
-                      <span className={statusPillClass(job.status)}>{job.status}</span>
-                    </td>
-                    <td className="p-8 text-right tabular-nums text-gray-900">{job.eventIds.length}</td>
-                    <td className="ds-mono p-8 text-caption text-gray-700">
-                      {job.eventIds.slice(0, 5).join(', ')}{job.eventIds.length > 5 ? '…' : ''}
-                    </td>
-                    <td className="ds-mono p-8 break-all text-caption text-gray-700 select-text">{job.outputDir}</td>
-                    <td className="ds-mono p-8 text-caption text-gray-700">{job.createdAt}</td>
-                  </tr>
-                ))}
+                {stagedJobs.map((job) => {
+                  const isLiveBatch = job.id > 0;
+                  const busy = actionBusyId === job.id;
+                  return (
+                    <tr key={job.id} className="border-t border-gray-300">
+                      <td className="ds-mono p-8 font-medium text-gray-900">#{Math.abs(job.id)}</td>
+                      <td className="p-8">
+                        <span className={statusPillClass(job.status)}>{job.status}</span>
+                      </td>
+                      <td className="p-8 text-right tabular-nums text-gray-900">{job.eventIds.length}</td>
+                      <td className="p-8 text-caption text-gray-800">{formatThrowSummary(job.eventIds)}</td>
+                      <td className="ds-mono break-all p-8 text-caption text-gray-700">{job.outputDir}</td>
+                      <td className="p-8 text-right">
+                        <div className="flex flex-nowrap items-center justify-end gap-6 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => void revealOutputDir(job.outputDir)}
+                            className="ds-btn-ghost py-4 text-caption"
+                            title="Reveal output folder in Explorer"
+                          >
+                            <IconExternal size={13} />
+                            <span>Folder</span>
+                          </button>
+                          {isLiveBatch && (job.status === 'queued' || job.status === 'running') && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void runBatchAction(job.id, 'csdm_pause_capture_job')}
+                              className="ds-btn-secondary py-4 text-caption"
+                            >
+                              Pause
+                            </button>
+                          )}
+                          {isLiveBatch && (job.status === 'paused' || job.status === 'failed' || job.status === 'partially_completed') && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void runBatchAction(job.id, 'csdm_resume_capture_job')}
+                              className="ds-btn-strike py-4 text-caption"
+                            >
+                              Resume
+                            </button>
+                          )}
+                          {isLiveBatch && job.status !== 'completed' && job.status !== 'canceled' && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void runBatchAction(job.id, 'csdm_cancel_capture_job')}
+                              className="ds-btn-danger py-4 text-caption"
+                            >
+                              Cancel
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -391,12 +575,16 @@ export function Videos() {
       <section aria-label="Open project in FilmStrike" className="ds-panel p-16">
         <div className="flex flex-wrap items-center justify-between gap-8">
           <div>
-            <h2 className="text-subtitle text-gray-900">FilmStrike Editorial Handoff</h2>
+            <h2 className="text-subtitle text-gray-900">FilmStrike editorial handoff</h2>
             <p className="mt-4 text-caption text-gray-700">
-              Open any exported `.fcproj` or `.cstrike` timeline directly in FilmStrike with SHA-256 binary verification.
+              Open any exported <code>.fcproj</code> or <code>.cstrike</code> timeline directly in FilmStrike with SHA-256 binary verification.
             </p>
           </div>
-          <span className="ds-pill ds-pill-accent">FilmStrike IPC</span>
+          {filmStrikeInfo && (
+            <span className="ds-pill ds-pill-ok" title={filmStrikeInfo.editor.path}>
+              FilmStrike Verified
+            </span>
+          )}
         </div>
         <div className="mt-12 flex flex-wrap items-center gap-8">
           <input
@@ -404,26 +592,41 @@ export function Videos() {
             value={projectPathInput}
             onChange={(e) => setProjectPathInput(e.target.value)}
             placeholder="C:\path\to\offline-edit.fcproj"
-            className="ds-mono min-w-[280px] flex-1 rounded-4 border border-gray-400 bg-gray-75 px-10 py-8 select-text"
+            className="ds-mono min-w-[260px] flex-1 rounded-4 border border-gray-400 bg-gray-75 px-10 py-8"
           />
+          <button
+            type="button"
+            disabled={!hasTauriHost()}
+            onClick={() => void handleBrowseProject()}
+            className={projectPathInput.trim() ? 'ds-btn-secondary' : 'ds-btn-strike'}
+          >
+            <IconFolder size={14} />
+            <span>Browse project</span>
+          </button>
           <button
             type="button"
             disabled={!projectPathInput.trim() || filmStrikeBusy || !hasTauriHost()}
             onClick={() => void handleOpenFilmStrike()}
-            className="ds-btn-strike"
+            className={projectPathInput.trim() ? 'ds-btn-strike' : 'ds-btn-secondary'}
           >
-            {filmStrikeBusy ? 'Launching...' : 'Open in FilmStrike'}
+            <IconFilm size={14} />
+            <span>{filmStrikeBusy ? 'Launching...' : 'Open in FilmStrike'}</span>
           </button>
         </div>
-        {filmStrikeError && <p role="alert" className="mt-8 text-caption text-red-400">{filmStrikeError}</p>}
+        {filmStrikeError && <p role="alert" className="ds-banner-err mt-8 p-10 text-caption">{filmStrikeError}</p>}
         {filmStrikeResult && (
-          <p role="status" className="mt-8 text-caption text-green-400">
-            Launched FilmStrike (PID {filmStrikeResult.launchedPid}) with {filmStrikeResult.projectPath}.
+          <p role="status" className="ds-banner-ok mt-8 p-10 text-caption">
+            Launched FilmStrike (PID <span className="ds-mono">{filmStrikeResult.launchedPid}</span>) with{' '}
+            <span className="ds-mono break-all">{filmStrikeResult.projectPath}</span>.
           </p>
         )}
         {assembledResult && (
-          <p role="status" className="mt-8 text-caption text-green-400">
-            Assembled FilmStrike project at {assembledResult.projectPath} (guide: {assembledResult.guideOutputPath}).
+          <p role="status" className="ds-banner-ok mt-8 p-10 text-caption">
+            Assembled FilmStrike project at{' '}
+            <span className="ds-mono break-all">{assembledResult.assembled.projectPath}</span>
+            {assembledResult.assembled.guideMp4 ? (
+              <> · Guide MP4: <span className="ds-mono break-all">{assembledResult.assembled.guideMp4}</span></>
+            ) : null}
           </p>
         )}
       </section>

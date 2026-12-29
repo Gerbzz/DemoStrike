@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Status } from 'csdm/common/types/status';
-import { Button } from 'csdm/ui/components/buttons/button';
 import { CenteredContent } from 'csdm/ui/components/content';
 import { Table } from 'csdm/ui/components/table/table';
 import { useMatchesStatus } from 'csdm/ui/matches/use-matches-status';
@@ -12,18 +11,17 @@ import { useFuzzySearchText } from 'csdm/ui/matches/use-fuzzy-search-text';
 import { DemoImport, cancelImport } from './demo-import';
 import type { ImportJob } from './demo-import';
 import { describe, invoke } from './match-data';
-import { PreflightStatusPill, useCapturePreflight } from './dcn-studio';
+import { IconArrowRight, IconFolder } from './ds-icons';
 
 export const manualLibraryChangeKey = 'csdm-port-manual-library-change';
 export const intendedImportJobKey = 'csdm-port-intended-import-job-id';
 
 function canOpenRecoveredJob(job: ImportJob) {
-  return localStorage.getItem(manualLibraryChangeKey) !== '1' ||
-    localStorage.getItem(intendedImportJobKey) === String(job.id);
+  return localStorage.getItem(manualLibraryChangeKey) !== '1'
+    || localStorage.getItem(intendedImportJobKey) === String(job.id);
 }
 
-// Keep the original action bar, table, status bar, and route while styling the
-// empty-library onboarding studio in PWDS 2026 Dark-Studio.
+// Welcoming first-run studio workspace with zero kicker pills, zero nested cards, and clean native pickers.
 export function MatchesTable({ onOpenLibrary, autoOpenRecovered }: {
   onOpenLibrary: (path: string) => void; autoOpenRecovered: boolean;
 }) {
@@ -33,7 +31,6 @@ export function MatchesTable({ onOpenLibrary, autoOpenRecovered }: {
   const [queued, setQueued] = useState<ImportJob | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState('');
-  const { preflight, refreshPreflight } = useCapturePreflight();
   const mounted = useRef(false);
   const choiceGeneration = useRef(0);
   const importRequestGeneration = useRef(0);
@@ -45,10 +42,11 @@ export function MatchesTable({ onOpenLibrary, autoOpenRecovered }: {
 
   const acceptJob = useCallback((job: ImportJob, fromCancel = false) => {
     setQueued(job);
-    // A stale startup or poll reply may arrive after the user chooses Change
-    // library. Read the current choice when opening, not only at effect mount.
-    if (job.state === 'completed' && job.receipt &&
-        (fromCancel || !job.recovered || canOpenRecoveredJob(job))) {
+    if (
+      job.state === 'completed'
+      && job.receipt
+      && (fromCancel || !job.recovered || canOpenRecoveredJob(job))
+    ) {
       onOpenLibrary(job.receipt.path);
     }
   }, [onOpenLibrary]);
@@ -78,8 +76,8 @@ export function MatchesTable({ onOpenLibrary, autoOpenRecovered }: {
     void invoke<ImportJob[]>('csdm_list_import_jobs').then((jobs) => {
       if (!active) return;
       const recovered = jobs.find((job) =>
-        job.recovered && job.state === 'completed' && job.receipt &&
-        (autoOpenRecovered || canOpenRecoveredJob(job)));
+        job.recovered && job.state === 'completed' && job.receipt
+        && (autoOpenRecovered || canOpenRecoveredJob(job)));
       const pending = jobs.find((job) => job.state === 'queued' || job.state === 'running');
       const selected = recovered ?? pending;
       if (selected) acceptJob(selected);
@@ -87,6 +85,7 @@ export function MatchesTable({ onOpenLibrary, autoOpenRecovered }: {
     return () => { active = false; };
   }, [acceptJob, autoOpenRecovered]);
 
+  // Only poll while an import job is actively queued or running.
   useEffect(() => {
     if (!queued || queued.state === 'completed' || queued.state === 'failed' || queued.state === 'cancelled') return;
     let active = true;
@@ -114,8 +113,8 @@ export function MatchesTable({ onOpenLibrary, autoOpenRecovered }: {
       <CenteredContent>
         <div className="ds-surface flex max-w-[480px] flex-col items-center gap-y-12 p-24 text-center">
           <h1 className="text-subtitle text-gray-900">Could not load matches</h1>
-          <p className="text-gray-700">The local library could not supply the full match fields required by this screen.</p>
-          <Button onClick={() => void fetchMatches()}>Try again</Button>
+          <p className="text-gray-700">The local library could not load match records. Try reloading.</p>
+          <button type="button" onClick={() => void fetchMatches()} className="ds-btn-strike">Try again</button>
         </div>
       </CenteredContent>
     );
@@ -124,37 +123,46 @@ export function MatchesTable({ onOpenLibrary, autoOpenRecovered }: {
   if (table.getRowCount() === 0 || localStorage.getItem(manualLibraryChangeKey) === '1') {
     return (
       <CenteredContent>
-        <div className="flex w-full max-w-[600px] flex-col items-center gap-y-16 text-center">
-          <div className="flex flex-col items-center gap-y-8">
-            <div className="flex flex-wrap items-center justify-center gap-8">
-              <span className="ds-pill ds-pill-accent">DemoStrike Studio</span>
-              <PreflightStatusPill preflight={preflight} onRefresh={() => void refreshPreflight()} compact />
-            </div>
-            <h1 className="text-title text-gray-900">{hasActiveFilter || search ? 'No matches found' : 'Your local library is empty'}</h1>
-            <p className="max-w-[520px] text-gray-700">
+        <div className="flex w-full max-w-[640px] flex-col gap-y-20 py-16 text-left">
+          <div className="flex flex-col gap-y-6">
+            <h1 className="text-title text-gray-900">
+              {hasActiveFilter || search ? 'No matches found' : 'Your local library is empty'}
+            </h1>
+            <p className="max-w-[560px] text-gray-700">
               {hasActiveFilter || search
                 ? 'Try a different search or filter.'
                 : 'Import a CS2 demo for round and player combat analysis, or open an existing DemoStrike library.'}
             </p>
           </div>
+
           {!hasActiveFilter && !search && (
-            <div className="flex w-full flex-col gap-y-16 text-left">
+            <div className="flex w-full flex-col gap-y-16">
               <DemoImport onStart={beginImport} onQueued={acceptNewImport} />
+
               {queued && (
-                <div className="ds-panel flex flex-col gap-y-8 p-12">
+                <div className="ds-panel flex flex-col gap-y-8 p-16">
                   <p role={queued.state === 'failed' ? 'alert' : 'status'} className="break-all text-gray-800">
-                    {queued.state === 'failed' ? `Import failed: ${queued.error}` : queued.state === 'running'
-                      ? queued.recovered ? 'Resuming demo analysis after restart. Large matches may take several minutes.'
-                        : 'Analyzing demo in the import queue. Large matches may take several minutes.'
-                      : queued.state === 'cancelled' ? 'Import cancelled. No match was saved.'
-                        : queued.state === 'completed' ? queued.receipt
-                          ? 'Import complete. Opening the saved library.' : 'Import complete, but its library receipt is unavailable.'
-                        : queued.recovered ? 'Demo queued again after restart.' : 'Demo queued for import.'}
+                    {queued.state === 'failed'
+                      ? `Import failed: ${queued.error}`
+                      : queued.state === 'running'
+                        ? queued.recovered
+                          ? 'Resuming demo analysis after restart. Large matches may take several minutes.'
+                          : 'Analyzing demo in the import queue. Large matches may take several minutes.'
+                        : queued.state === 'cancelled'
+                          ? 'Import cancelled. No match was saved.'
+                          : queued.state === 'completed'
+                            ? queued.receipt
+                              ? 'Import complete. Opening the saved library.'
+                              : 'Import complete, but its library receipt is unavailable.'
+                            : queued.recovered
+                              ? 'Demo queued again after restart.'
+                              : 'Demo queued for import.'}
                   </p>
-                  {queued && (queued.state === 'queued' || queued.state === 'running') && (
+                  {(queued.state === 'queued' || queued.state === 'running') && (
                     <div>
-                      <Button
-                        isDisabled={cancelling}
+                      <button
+                        type="button"
+                        disabled={cancelling}
                         onClick={() => {
                           const requestedAt = choiceGeneration.current;
                           setCancelling(true);
@@ -165,47 +173,69 @@ export function MatchesTable({ onOpenLibrary, autoOpenRecovered }: {
                             if (mounted.current && choiceGeneration.current === requestedAt) setCancelError(describe(failure));
                           }).finally(() => { if (mounted.current) setCancelling(false); });
                         }}
+                        className="ds-btn-danger"
                       >
                         Cancel import
-                      </Button>
+                      </button>
                     </div>
                   )}
-                  {cancelError && <p role="alert" className="text-red-500 select-text">{cancelError}</p>}
+                  {cancelError && <p role="alert" className="text-caption text-red-500">{cancelError}</p>}
                 </div>
               )}
 
-              <div className="ds-panel flex w-full flex-col gap-y-10 p-16">
-                <label htmlFor="local-library-path" className="text-body-strong text-gray-900">Open an existing DemoStrike SQLite library</label>
-                <p className="text-caption text-gray-700">Paste the path to a library file to inspect its matches, rounds, players, and utility in read-only mode.</p>
+              <div className="ds-surface flex w-full flex-col gap-y-10 p-16">
+                <label htmlFor="local-library-path" className="text-body-strong text-gray-900">
+                  Open an existing DemoStrike SQLite library
+                </label>
+                <p className="text-caption text-gray-700">
+                  Choose or paste the path to a saved SQLite library to inspect matches, rounds, players, and utility read-only.
+                </p>
                 <input
                   id="local-library-path"
-                  className="ds-mono w-full rounded-4 border border-gray-400 bg-gray-75 px-10 py-8 select-text"
+                  className="ds-mono w-full rounded-4 border border-gray-400 bg-gray-75 px-10 py-8"
                   value={path}
                   onChange={(event) => setPath(event.target.value)}
+                  onKeyDown={(event) => { if (event.key === 'Enter' && path.trim()) openManually(path.trim()); }}
                   placeholder="C:\path\to\matches.sqlite"
                 />
-                {pickerError && <p role="alert" className="text-caption text-red-500 select-text">{pickerError}</p>}
+                {pickerError && <p role="alert" className="text-caption text-red-500">{pickerError}</p>}
                 <div className="flex flex-wrap items-center gap-8">
-                  <Button isDisabled={!path.trim()} onClick={() => openManually(path.trim())}>Open local library</Button>
-                  <Button onClick={() => {
-                    setPickerError('');
-                    const requestedAt = choiceGeneration.current;
-                    const native = (window as any).__TAURI_INTERNALS__;
-                    if (!native?.invoke) { setPickerError('The Tauri host is unavailable.'); return; }
-                    void native.invoke('csdm_choose_library').then((selected: string | null) => {
-                      if (mounted.current && choiceGeneration.current === requestedAt && selected) {
-                        setPath(selected); openManually(selected);
-                      }
-                    }).catch((error: unknown) => {
-                      if (mounted.current && choiceGeneration.current === requestedAt) setPickerError(String(error));
-                    });
-                  }}>Browse.</Button>
+                  <button
+                    type="button"
+                    disabled={!path.trim()}
+                    onClick={() => openManually(path.trim())}
+                    className="ds-btn-secondary"
+                  >
+                    Open local library
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPickerError('');
+                      const requestedAt = choiceGeneration.current;
+                      const native = (window as any).__TAURI_INTERNALS__;
+                      if (!native?.invoke) { setPickerError('The Tauri host is unavailable.'); return; }
+                      void native.invoke('csdm_choose_library').then((selected: string | null) => {
+                        if (mounted.current && choiceGeneration.current === requestedAt && selected) {
+                          setPath(selected);
+                          openManually(selected);
+                        }
+                      }).catch((error: unknown) => {
+                        if (mounted.current && choiceGeneration.current === requestedAt) setPickerError(String(error));
+                      });
+                    }}
+                    className="ds-btn-secondary"
+                  >
+                    <IconFolder size={14} />
+                    <span>Browse library</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => void navigate('/demos')}
                     className="ds-btn-ghost ml-auto"
                   >
-                    Browse demo folders →
+                    <span>Browse demo folders</span>
+                    <IconArrowRight size={14} />
                   </button>
                 </div>
               </div>

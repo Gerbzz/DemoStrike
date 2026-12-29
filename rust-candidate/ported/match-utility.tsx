@@ -7,6 +7,7 @@ import { useOptionalResolvedMatch, useSourceMatch } from './match-loader';
 import type { QueuedCaptureJobReceipt } from './csdm-types';
 import { exportMatchDcnCatalog, PreflightStatusPill, useCapturePreflight } from './dcn-studio';
 import type { DcnCatalogExportReceipt } from './dcn-studio';
+import { IconArrowRight, IconDownload, IconExternal } from './ds-icons';
 
 const UTILITY_LABELS: Record<string, string> = {
   smoke: 'Smoke',
@@ -132,17 +133,18 @@ export function GrenadesStats() {
         <div>
           <div className="flex flex-wrap items-center gap-8">
             <h1 className="text-title text-gray-900">Recorded utility</h1>
-            <span className="ds-pill ds-pill-accent ds-mono">{summary.mapName}</span>
+            <span className="ds-pill ds-mono">{summary.mapName}</span>
             <PreflightStatusPill preflight={preflight} onRefresh={() => void refreshPreflight()} compact />
           </div>
-          <p className="mt-4 max-w-[700px] text-gray-700">
-            Daily CS Nades utility studio. Filter throws by type, side, player, or round, then queue 3-take HLAE captures or export a DCN catalog.
+          <p className="mt-4 max-w-[680px] text-gray-700">
+            Filter throws by type, side, player, or round, then stage 3-take HLAE captures or export a DCN catalog.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-8">
           <Link to="finder" className="ds-btn-secondary no-underline">
-            Grenade Finder &amp; FilmStrike →
+            <span>Grenade Finder</span>
+            <IconArrowRight size={14} />
           </Link>
           {utilityEvents.length > 0 && (
             <>
@@ -151,14 +153,15 @@ export function GrenadesStats() {
                 disabled={exportingDcn || visible.length === 0}
                 onClick={() => void handleExportDcn()}
                 className="ds-btn-secondary"
-                title="Export filtered utility throws as a Daily CS Nades JSON catalog"
+                title="Write filtered throws as a Daily CS Nades JSON catalog file"
               >
-                {exportingDcn ? 'Exporting...' : `Export DCN Catalog (${visible.length})`}
+                <IconDownload size={14} />
+                <span>{exportingDcn ? 'Exporting...' : `Export DCN (${visible.length})`}</span>
               </button>
               <button
                 type="button"
                 disabled={!writable || visible.length === 0 || queueingId !== null}
-                title={writable ? 'Queue visible utility throws for 3-take HLAE capture' : 'Import into DemoStrike managed library to queue capture jobs'}
+                title={writable ? 'Queue visible utility throws for 3-take HLAE capture' : 'Import into managed library to queue capture jobs'}
                 onClick={() => void queueEvents(visible.map((e) => e.id), 'filtered')}
                 className="ds-btn-strike"
               >
@@ -170,14 +173,14 @@ export function GrenadesStats() {
       </div>
 
       {utilityEvents.length > 0 && (
-        <div className="ds-panel mt-12 flex flex-col gap-y-10 p-12" role="region" aria-label="CsThrowBack utility breakdown">
+        <div className="ds-panel mt-12 flex flex-col gap-y-10 p-12" role="region" aria-label="Utility filters">
           <div className="flex flex-wrap items-center gap-8">
             <button
               type="button"
               onClick={() => setTypeFilter('all')}
               className={typeFilter === 'all' ? 'ds-chip ds-chip-active' : 'ds-chip'}
             >
-              All <span className="ds-mono opacity-80">{utilityEvents.length}</span>
+              All <span className="tabular-nums opacity-80">{utilityEvents.length}</span>
             </button>
             {availableTypes.map((kind) => (
               <button
@@ -191,7 +194,7 @@ export function GrenadesStats() {
                   style={{ width: 8, height: 8, borderRadius: '9999px', backgroundColor: UTILITY_COLORS[kind] ?? '#94a3b8' }}
                 />
                 <span>{UTILITY_LABELS[kind] ?? kind}</span>
-                <span className="ds-mono opacity-80">{typeCounts[kind] ?? 0}</span>
+                <span className="tabular-nums opacity-80">{typeCounts[kind] ?? 0}</span>
               </button>
             ))}
 
@@ -250,7 +253,7 @@ export function GrenadesStats() {
               </select>
             </label>
             <div className="flex items-end justify-between gap-8">
-              <span className="ds-mono text-caption text-gray-700">
+              <span className="text-caption tabular-nums text-gray-700">
                 Showing <strong className="text-gray-900">{visible.length}</strong> / {utilityEvents.length}
               </span>
               {hasActiveFilters && (
@@ -273,22 +276,37 @@ export function GrenadesStats() {
         </div>
       )}
 
-      {queueError && <p role="alert" className="mt-12 rounded-8 border border-red-500/40 bg-red-500/10 p-10 text-red-400">{queueError}</p>}
+      {queueError && <p role="alert" className="ds-banner-err mt-12 p-10 text-caption">{queueError}</p>}
       {queueReceipt && (
-        <div role="status" className="mt-12 flex flex-wrap items-center justify-between gap-8 rounded-8 border border-green-500/40 bg-green-500/10 p-10 text-gray-900">
+        <div role="status" className="ds-banner-ok mt-12 flex flex-wrap items-center justify-between gap-8 p-10 text-caption">
           <span>
-            <strong>Queued capture job #{queueReceipt.jobId}</strong> · {queueReceipt.eventIds.length} utility throw(s) staged for 3-take HLAE capture.
+            <strong>Queued capture job #{queueReceipt.jobId}</strong> · {queueReceipt.eventIds.length} throw(s) staged.
           </span>
-          <Link to="/videos" className="text-orange-400 underline">View Capture Queue →</Link>
+          <Link to="/videos" className="ds-link inline-flex items-center gap-4">
+            <span>View Capture Queue</span>
+            <IconArrowRight size={12} />
+          </Link>
         </div>
       )}
-      {dcnError && <p role="alert" className="mt-12 rounded-8 border border-red-500/40 bg-red-500/10 p-10 text-red-400">{dcnError}</p>}
+      {dcnError && <p role="alert" className="ds-banner-err mt-12 p-10 text-caption">{dcnError}</p>}
       {dcnReceipt && (
-        <div role="status" className="mt-12 flex flex-wrap items-center justify-between gap-8 rounded-8 border border-green-500/40 bg-green-500/10 p-10 text-gray-900">
+        <div role="status" className="ds-banner-ok mt-12 flex flex-wrap items-center justify-between gap-8 p-10 text-caption">
           <span>
-            <strong>Exported DCN Catalog:</strong> <span className="ds-mono">{dcnReceipt.filename}</span> · {dcnReceipt.entryCount} throw(s).
+            <strong>Saved DCN Catalog:</strong> <span className="ds-mono">{dcnReceipt.savedPath}</span> · {dcnReceipt.entryCount} throw(s).
           </span>
-          <button type="button" onClick={() => setDcnReceipt(null)} className="ds-btn-ghost">Dismiss</button>
+          <div className="flex items-center gap-6">
+            {dcnReceipt.savedPath && (
+              <button
+                type="button"
+                onClick={() => void invoke('csdm_reveal_path', { path: dcnReceipt.savedPath }).catch(() => {})}
+                className="ds-btn-secondary py-2 text-caption"
+              >
+                <IconExternal size={12} />
+                <span>Reveal file</span>
+              </button>
+            )}
+            <button type="button" onClick={() => setDcnReceipt(null)} className="ds-btn-ghost py-2 text-caption">Dismiss</button>
+          </div>
         </div>
       )}
 
@@ -326,13 +344,17 @@ export function GrenadesStats() {
                   </td>
                   <td className="p-8 font-medium text-gray-900">{event.throwerName}</td>
                   <td className="p-8">
-                    <span className={event.throwerTeam === 'CT' ? 'ds-mono text-ct font-semibold' : event.throwerTeam === 'T' ? 'ds-mono text-terro font-semibold' : 'text-gray-700'}>
-                      {event.throwerTeam}
+                    <span className={event.throwerTeam === 'CT' ? 'text-ct font-semibold' : event.throwerTeam === 'T' ? 'text-terro font-semibold' : 'text-gray-700'}>
+                      {event.throwerTeam || '—'}
                     </span>
                   </td>
-                  <td className="p-8 text-right tabular-nums text-gray-700">{event.throwTick}</td>
-                  <td className="p-8 text-right tabular-nums text-gray-700">{event.enemiesBlinded ?? 'Unavailable'}</td>
-                  <td className="p-8 text-right tabular-nums text-gray-700">{event.damageEnemy ?? 'Unavailable'}</td>
+                  <td className="ds-mono p-8 text-right text-gray-700">{event.throwTick}</td>
+                  <td className="p-8 text-right tabular-nums text-gray-700" title={event.enemiesBlinded === null ? 'Not attributed' : undefined}>
+                    {event.enemiesBlinded ?? '—'}
+                  </td>
+                  <td className="p-8 text-right tabular-nums text-gray-700" title={event.damageEnemy === null ? 'Not attributed' : undefined}>
+                    {event.damageEnemy ?? '—'}
+                  </td>
                   <td className="p-8 text-right">
                     <button
                       type="button"

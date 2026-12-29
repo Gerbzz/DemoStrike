@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { describe, invoke } from './match-data';
 import type { FinderThrow, MatchDetail, MatchSummary } from './match-data';
 import type { CsThrowBackUtilityDetail, UtilityEventSummaryRecord } from './csdm-types';
+import { IconRefresh } from './ds-icons';
 
 export type ControlledFolderAccessMode = 'disabled' | 'enabled' | 'audit_mode' | 'unknown';
 export type CfaRiskLevel = 'clear' | 'advisory' | 'likely_blocked';
@@ -60,6 +61,33 @@ export type BatchCaptureJobRecord = {
   updatedAt: string;
   totalItems: number;
   finishedItems: number;
+};
+
+export type BatchCaptureQueueItem = {
+  id: number;
+  jobId: number;
+  eventId: number;
+  cameraRole: string;
+  status: string;
+  rawVideoPath: string;
+  rawWavPath: string;
+  observedStartTick?: number | null;
+  lastError?: string | null;
+};
+
+export type BatchCaptureRadarTask = {
+  jobId: number;
+  eventId: number;
+  status: string;
+  lineupHoldMs: number;
+  holdTick?: number | null;
+  error?: string | null;
+};
+
+export type BatchCaptureJobDetail = {
+  job: BatchCaptureJobRecord;
+  items: BatchCaptureQueueItem[];
+  radar: BatchCaptureRadarTask[];
 };
 
 export type BatchRecoveryReport = {
@@ -134,11 +162,36 @@ export type LocatedFilmStrike = {
   cli: VerifiedBinary;
 };
 
-export type AssembleAndOpenResult = {
+// Matches Rust AssembleAndOpenRequest & AssembleAndOpenResult in edit_handoff.rs
+export type AssembleAndOpenRequestPayload = {
+  databasePath?: string | null;
+  captureJobId?: number | null;
+  matchId: number;
+  eventId: number;
+  lineupHoldMs: number;
+  openEditor?: boolean;
+  buildShort?: boolean;
+  runExport?: boolean;
+};
+
+export type AssembledProject = {
+  assemblyDir: string;
   projectPath: string;
-  guideOutputPath: string;
-  shortOutputPath: string | null;
-  editorLaunchedPid: number | null;
+  auditScripts: string[];
+  throwSequenceName: string;
+  throwSequenceItemId: number;
+  shortSequenceName?: string;
+  guideMp4?: string;
+  shortMp4?: string;
+};
+
+export type AssembleAndOpenResult = {
+  assembled: AssembledProject;
+  editorPath: string;
+  editorSha256: string;
+  cliPath: string;
+  cliSha256: string;
+  launchedPid: number | null;
 };
 
 export type DcnHandoffReceipt = {
@@ -150,6 +203,13 @@ export type DcnHandoffReceipt = {
   appendedMatches: number;
   appendedEvents: number;
   appendedVideos: number;
+};
+
+export type SavedDcnCatalogFile = {
+  path: string;
+  directory: string;
+  filename: string;
+  bytesWritten: number;
 };
 
 export type PreflightSnapshot = {
@@ -177,7 +237,7 @@ export async function runCapturePreflight(protectedPaths: string[] = []): Promis
       capture: null,
       cfa: null,
       fallback: null,
-      error: 'Desktop Tauri host unavailable (browser preview mode).',
+      error: 'Desktop Tauri host unavailable.',
     };
   }
   try {
@@ -269,7 +329,7 @@ export function PreflightStatusPill({
         ? '#f59e0b'
         : preflight.state === 'blocked'
           ? '#ef4444'
-          : '#76839e';
+          : '#8a97b0';
 
   const hlaeTag = preflight.capture?.hlaeVersion ? `HLAE ${preflight.capture.hlaeVersion}` : 'HLAE Preflight';
   const label =
@@ -307,10 +367,10 @@ export function PreflightStatusPill({
           type="button"
           onClick={onRefresh}
           aria-label="Refresh capture preflight"
-          className="ml-2 cursor-pointer border-0 bg-transparent p-0 text-current opacity-75 hover:opacity-100"
+          className="ml-2 inline-flex cursor-pointer items-center border-0 bg-transparent p-0 text-current opacity-80 hover:opacity-100"
           title="Re-run read-only capture preflight check"
         >
-          ↻
+          <IconRefresh size={12} />
         </button>
       )}
     </span>
@@ -326,15 +386,18 @@ export function locateFilmStrike(): Promise<LocatedFilmStrike> {
 }
 
 export function assembleAndOpenFilmStrike(
-  captureJobId: number,
-  lineupHoldMs = 1200,
-  openEditor = true,
+  payload: AssembleAndOpenRequestPayload,
 ): Promise<AssembleAndOpenResult> {
   return invoke<AssembleAndOpenResult>('assemble_and_open_filmstrike', {
     request: {
-      captureJobId,
-      lineupHoldMs,
-      openEditor,
+      databasePath: payload.databasePath ?? null,
+      captureJobId: payload.captureJobId ?? null,
+      matchId: payload.matchId,
+      eventId: payload.eventId,
+      lineupHoldMs: payload.lineupHoldMs,
+      openEditor: payload.openEditor ?? true,
+      buildShort: payload.buildShort ?? true,
+      runExport: payload.runExport ?? false,
     },
   });
 }
@@ -352,9 +415,16 @@ export function shortMapSlug(mapName: string): string {
     .replace(/^-+|-+$/g, '') || 'unknown';
 }
 
-function downloadJsonFile(filename: string, payload: unknown) {
-  const json = `${JSON.stringify(payload, null, 2)}\n`;
-  const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+async function persistCatalogJson(filename: string, payload: unknown, outputDir?: string | null): Promise<SavedDcnCatalogFile> {
+  const contents = `${JSON.stringify(payload, null, 2)}\n`;
+  if (hasTauriHost()) {
+    return invoke<SavedDcnCatalogFile>('csdm_export_dcn_catalog_json', {
+      filename,
+      contents,
+      outputDir: outputDir ?? null,
+    });
+  }
+  const blob = new Blob([contents], { type: 'application/json;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -363,11 +433,18 @@ function downloadJsonFile(filename: string, payload: unknown) {
   anchor.click();
   anchor.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  return json;
+  return {
+    path: filename,
+    directory: '',
+    filename,
+    bytesWritten: contents.length,
+  };
 }
 
 export type DcnCatalogExportReceipt = {
   filename: string;
+  savedPath: string;
+  directory: string;
   entryCount: number;
   mapCount: number;
 };
@@ -380,6 +457,7 @@ export async function exportMatchDcnCatalog({
   throws,
   eventMeta,
   activeDetail,
+  outputDir,
 }: {
   summary: MatchSummary;
   libraryPath: string | null;
@@ -388,6 +466,7 @@ export async function exportMatchDcnCatalog({
   throws?: FinderThrow[];
   eventMeta?: Record<number, UtilityEventSummaryRecord>;
   activeDetail?: CsThrowBackUtilityDetail | null;
+  outputDir?: string | null;
 }): Promise<DcnCatalogExportReceipt> {
   let finderThrows = throws ?? [];
   if (finderThrows.length === 0 && libraryPath) {
@@ -465,13 +544,20 @@ export async function exportMatchDcnCatalog({
     count: entries.length,
     entries,
   };
-  downloadJsonFile(filename, catalog);
-  return { filename, entryCount: entries.length, mapCount: 1 };
+  const saved = await persistCatalogJson(filename, catalog, outputDir);
+  return {
+    filename: saved.filename,
+    savedPath: saved.path,
+    directory: saved.directory,
+    entryCount: entries.length,
+    mapCount: 1,
+  };
 }
 
 export async function exportLibraryDcnCatalog(
   libraryPath: string,
   matches: MatchSummary[],
+  outputDir?: string | null,
 ): Promise<DcnCatalogExportReceipt> {
   const maps = new Set<string>();
   const exportedMatches: unknown[] = [];
@@ -514,14 +600,24 @@ export async function exportLibraryDcnCatalog(
 
   const stamp = new Date().toISOString().slice(0, 10);
   const filename = `dcn-catalog-library-${stamp}-${totalEntries}throws.json`;
-  downloadJsonFile(filename, {
-    schema: 'pwds.dcn.catalog.v1',
-    exportedAt: new Date().toISOString(),
-    generator: 'DemoStrike 0.3.0',
-    libraryPath,
-    matchCount: exportedMatches.length,
-    totalUtilityEntries: totalEntries,
-    matches: exportedMatches,
-  });
-  return { filename, entryCount: totalEntries, mapCount: maps.size };
+  const saved = await persistCatalogJson(
+    filename,
+    {
+      schema: 'pwds.dcn.catalog.v1',
+      exportedAt: new Date().toISOString(),
+      generator: 'DemoStrike 0.3.0',
+      libraryPath,
+      matchCount: exportedMatches.length,
+      totalUtilityEntries: totalEntries,
+      matches: exportedMatches,
+    },
+    outputDir,
+  );
+  return {
+    filename: saved.filename,
+    savedPath: saved.path,
+    directory: saved.directory,
+    entryCount: totalEntries,
+    mapCount: maps.size,
+  };
 }

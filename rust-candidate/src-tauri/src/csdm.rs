@@ -2560,7 +2560,7 @@ impl Store {
                 hltv_rating2: profile.hltv_rating2,
                 average_time_to_damage: profile.average_time_to_damage,
                 average_time_to_kill: profile.average_time_to_kill,
-                comment: String::new(),
+                comment: profile.comment,
                 tag_ids: Vec::new(),
             });
         }
@@ -2980,6 +2980,7 @@ impl Store {
             Vec::new()
         };
 
+        let comment = read_player_comment(conn, steam_id).unwrap_or_default();
         Ok(CsdmPlayerProfile {
             steam_id: steam_id.to_owned(),
             name,
@@ -2987,7 +2988,7 @@ impl Store {
             match_count,
             premier_rank: 0,
             competitive_rank: 0,
-            comment: String::new(),
+            comment,
             lost_match_count: lost_matches,
             tied_match_count: tied_matches,
             won_match_count: won_matches,
@@ -3566,6 +3567,25 @@ impl Store {
                         .map_err(|e| format!("Invalid fetch-team payload: {e}"))?;
                 serde_json::to_value(self.fetch_team(parsed, library_path)?)
                     .map_err(|e| e.to_string())
+            }
+            "update-player-comment" => {
+                let obj = payload
+                    .as_ref()
+                    .and_then(Value::as_object)
+                    .ok_or("Missing update-player-comment payload")?;
+                let steam_id = obj
+                    .get("steamId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or("Missing steamId in update-player-comment payload")?;
+                let comment = obj
+                    .get("comment")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let (conn, _) = self.open_for_write(library_path)?;
+                save_player_comment(&conn, steam_id, comment)?;
+                Ok(Value::Null)
             }
             "fetch-player-sprays" => Err(
                 "Spray analysis requires weapon recoil samples that this library does not record."
@@ -6547,6 +6567,264 @@ pub fn csdm_list_utility_capture_jobs(
 }
 
 #[tauri::command]
+pub async fn csdm_choose_file(
+    app: tauri::AppHandle,
+    title: Option<String>,
+    filter_name: Option<String>,
+    extensions: Option<Vec<String>>,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = app.dialog().file();
+        if let Some(t) = title.filter(|s| !s.trim().is_empty()) {
+            dialog = dialog.set_title(&t);
+        }
+        if let Some(exts) = extensions.filter(|list| !list.is_empty()) {
+            let ext_refs: Vec<&str> = exts.iter().map(String::as_str).collect();
+            let label = filter_name.as_deref().unwrap_or("Supported files");
+            dialog = dialog.add_filter(label, &ext_refs);
+        }
+        dialog
+            .blocking_pick_file()
+            .map(|file| {
+                file.into_path()
+                    .map_err(|error| error.to_string())?
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| "The selected file path is not valid UTF-8.".to_owned())
+            })
+            .transpose()
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn csdm_reveal_path(path: String) -> Result<bool, String> {
+    let trimmed = path.trim().to_owned();
+    if trimmed.is_empty() {
+        return Err("No file or folder path was provided.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let target = PathBuf::from(&trimmed);
+        if !target.exists() {
+            return Err(format!("Path does not exist: {}", target.display()));
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let mut cmd = std::process::Command::new("explorer");
+            if target.is_file() {
+                cmd.arg(format!("/select,{}", target.display()));
+            } else {
+                cmd.arg(&target);
+            }
+            cmd.spawn()
+                .map_err(|e| format!("Could not open File Explorer: {e}"))?;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let mut cmd = std::process::Command::new("open");
+            if target.is_file() {
+                cmd.arg("-R");
+            }
+            cmd.arg(&target);
+            cmd.spawn()
+                .map_err(|e| format!("Could not open Finder: {e}"))?;
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let open_dir = if target.is_file() {
+                target.parent().unwrap_or(&target)
+            } else {
+                &target
+            };
+            std::process::Command::new("xdg-open")
+                .arg(open_dir)
+                .spawn()
+                .map_err(|e| format!("Could not open file manager: {e}"))?;
+        }
+        Ok(true)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn csdm_path_exists(path: String) -> Result<bool, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Ok(false);
+    }
+    Ok(Path::new(trimmed).exists())
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryInfo {
+    pub path: String,
+    pub exists: bool,
+    pub writable: bool,
+    pub size_bytes: u64,
+    pub journal_mode: String,
+    pub match_count: i64,
+    pub utility_event_count: i64,
+    pub capture_job_count: i64,
+}
+
+#[tauri::command(async)]
+pub fn csdm_get_library_info(
+    app: tauri::AppHandle,
+    library_path: Option<String>,
+) -> Result<LibraryInfo, String> {
+    let store = app_store(&app)?;
+    let (conn, db_path, writable) = store.open_for_read(library_path.as_deref())?;
+    let size_bytes = fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
+    let journal_mode: String = conn
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap_or_else(|_| "unknown".into());
+    let match_count: i64 = if table_exists(&conn, "matches")? {
+        conn.query_row("SELECT COUNT(*) FROM matches", [], |r| r.get(0))
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let utility_event_count: i64 = if table_exists(&conn, "utility_events")? {
+        conn.query_row("SELECT COUNT(*) FROM utility_events", [], |r| r.get(0))
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let capture_job_count: i64 = if table_exists(&conn, "capture_jobs")? {
+        conn.query_row("SELECT COUNT(*) FROM capture_jobs", [], |r| r.get(0))
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    Ok(LibraryInfo {
+        path: db_path.to_string_lossy().into_owned(),
+        exists: db_path.is_file(),
+        writable,
+        size_bytes,
+        journal_mode,
+        match_count,
+        utility_event_count,
+        capture_job_count,
+    })
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedDcnCatalogFile {
+    pub path: String,
+    pub directory: String,
+    pub filename: String,
+    pub bytes_written: usize,
+}
+
+#[tauri::command]
+pub async fn csdm_export_dcn_catalog_json(
+    app: tauri::AppHandle,
+    filename: String,
+    contents: String,
+    output_dir: Option<String>,
+) -> Result<SavedDcnCatalogFile, String> {
+    let default_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("dcn-exports");
+    tauri::async_runtime::spawn_blocking(move || {
+        let base_dir = match output_dir.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
+            Some(dir) => {
+                let p = PathBuf::from(dir);
+                if !p.is_absolute() {
+                    return Err("Export directory must be an absolute path.".into());
+                }
+                p
+            }
+            None => default_dir,
+        };
+        fs::create_dir_all(&base_dir)
+            .map_err(|e| format!("Could not create export directory: {e}"))?;
+        let raw_name = Path::new(&filename)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("dcn-catalog.json");
+        let safe_stem: String = raw_name
+            .trim_end_matches(".json")
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '-' })
+            .collect();
+        let final_name = if safe_stem.is_empty() {
+            "dcn-catalog.json".to_owned()
+        } else {
+            format!("{safe_stem}.json")
+        };
+        let mut target = base_dir.join(&final_name);
+        if target.exists() {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let stem = final_name.trim_end_matches(".json");
+            target = base_dir.join(format!("{stem}-{stamp}.json"));
+        }
+        let bytes = contents.as_bytes();
+        fs::write(&target, bytes).map_err(|e| format!("Could not write catalog file: {e}"))?;
+        let saved_name = target
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&final_name)
+            .to_owned();
+        Ok(SavedDcnCatalogFile {
+            path: target.to_string_lossy().into_owned(),
+            directory: base_dir.to_string_lossy().into_owned(),
+            filename: saved_name,
+            bytes_written: bytes.len(),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn read_player_comment(conn: &Connection, steam_id: &str) -> Result<String, String> {
+    if !table_exists(conn, "player_comments")? {
+        return Ok(String::new());
+    }
+    let found: Option<String> = conn
+        .query_row(
+            "SELECT comment FROM player_comments WHERE steam_id = ?1",
+            [steam_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    Ok(found.unwrap_or_default())
+}
+
+fn save_player_comment(conn: &Connection, steam_id: &str, comment: &str) -> Result<(), String> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS player_comments (
+            steam_id TEXT PRIMARY KEY,
+            comment TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );",
+    )
+    .map_err(|e| format!("Could not initialize player_comments table: {e}"))?;
+    let now = std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs().to_string())
+        .unwrap_or_else(|_| "0".into());
+    conn.execute(
+        "INSERT INTO player_comments (steam_id, comment, updated_at)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT(steam_id) DO UPDATE SET comment = excluded.comment, updated_at = excluded.updated_at",
+        params![steam_id, comment, now],
+    )
+    .map_err(|e| format!("Could not save player comment: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
 pub fn csdm_window_action(window: tauri::Window, action: String) -> Result<bool, String> {
     match action.as_str() {
         "is-maximized" => window.is_maximized().map_err(|error| error.to_string()),
@@ -6564,6 +6842,10 @@ pub fn csdm_window_action(window: tauri::Window, action: String) -> Result<bool,
             .map_err(|error| error.to_string()),
         "close" => window
             .close()
+            .map(|_| true)
+            .map_err(|error| error.to_string()),
+        "start-dragging" => window
+            .start_dragging()
             .map(|_| true)
             .map_err(|error| error.to_string()),
         _ => Err(format!("Unsupported window action: {action}")),
@@ -7378,5 +7660,42 @@ mod tests {
         assert_eq!(viewer.grenade_positions[0].tick, 1005);
         assert!((viewer.grenade_positions[0].x - (-512.345)).abs() <= 0.01);
         assert_eq!(viewer.grenade_positions[1].tick, 1015);
+    }
+
+    #[test]
+    fn player_comment_persists_in_managed_sqlite_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().to_owned());
+        let conn = store.database().unwrap();
+        conn.execute(
+            "INSERT INTO matches(id, file_path, file_name, map_name, score_ct, score_t, imported_at, parser_capability, tick_rate)
+             VALUES (1, 'C:/demos/comment-test.dem', 'comment-test.dem', 'de_mirage', 13, 9, '2026-12-29T00:00:00Z', 'native-full-v3', 64.0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO players(match_id, steamid, name) VALUES (1, '76561198000000042', 'Alex')",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        store
+            .request(
+                "update-player-comment",
+                Some(json!({ "steamId": "76561198000000042", "comment": "Strong A-ramp entry" })),
+                Value::Null,
+            )
+            .unwrap();
+        let profile = store
+            .fetch_player_stats(
+                FetchPlayerStatsPayload {
+                    steam_id: "76561198000000042".into(),
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap();
+        assert_eq!(profile.comment, "Strong A-ramp entry");
     }
 }

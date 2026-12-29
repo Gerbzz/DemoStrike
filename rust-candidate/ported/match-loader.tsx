@@ -221,7 +221,8 @@ function fallbackCsdmMatchFromDetail(detail: MatchDetail, routeChecksum: string)
       firstDeathCount: 0,
       mvpCount: 0,
       averageDamagePerRound: detail.rounds.length > 0
-        ? (p.combat?.effectiveEnemyHealthDamage ?? p.combat?.enemyHealthDamage ?? 0) / detail.rounds.length : 0,
+        ? (p.combat?.effectiveEnemyHealthDamage ?? p.combat?.enemyHealthDamage ?? 0) / detail.rounds.length
+        : 0,
       averageKillsPerRound: detail.rounds.length > 0 ? (p.combat?.enemyKills ?? 0) / detail.rounds.length : 0,
       averageDeathsPerRound: detail.rounds.length > 0 ? (p.combat?.deaths ?? 0) / detail.rounds.length : 0,
       utilityDamagePerRound: 0,
@@ -276,9 +277,6 @@ function fallbackCsdmMatchFromDetail(detail: MatchDetail, routeChecksum: string)
   };
 }
 
-// Preserve the original nested match route and tab components while supporting
-// both `local-<id>` library links and `csdm_checksum` / SHA-256 links navigated
-// from Players, Teams, and Matches views.
 export function MatchLoader() {
   const { checksum } = useParams();
   const matchId = matchIdFromRoute(checksum);
@@ -354,47 +352,55 @@ export function MatchLoader() {
   }, [resolved]);
 
   if (status === 'loading') return <CenteredContent><p role="status">Loading recorded match.</p></CenteredContent>;
-  if (status === 'error' || !detail || !resolved) return <CenteredContent><div className="flex flex-col items-center gap-y-8 text-center" role="alert">
-    <h1 className="text-subtitle">Could not open match</h1>
-    <p>{error}</p>
-    <Link to="/matches" className="text-blue-600 underline">Back to Matches</Link>
-  </div></CenteredContent>;
+  if (status === 'error' || !detail || !resolved) {
+    return (
+      <CenteredContent>
+        <div className="ds-surface flex max-w-[520px] flex-col items-center gap-y-10 p-24 text-center" role="alert">
+          <h1 className="text-subtitle text-gray-900">Could not open match</h1>
+          <p className="text-gray-700">{error}</p>
+          <Link to="/matches" className="ds-btn-strike no-underline">Back to Matches</Link>
+        </div>
+      </CenteredContent>
+    );
+  }
 
-  return <ResolvedMatchContext.Provider value={resolved}>
-    <MatchContext.Provider value={detail}>
-      <div className="flex flex-wrap items-center justify-between gap-8 border-b border-gray-300 bg-gray-100 px-16 py-8">
-        <div className="flex flex-wrap items-center gap-x-8 gap-y-4">
-          <Link to="/matches" className="text-orange-400 no-underline hover:underline">Matches</Link>
-          <span className="text-gray-500">/</span>
-          <span className="ds-mono text-body-strong text-gray-900">{detail.summary.mapName}</span>
-          {headerScoreLabel && <span className="ds-pill ds-mono">{headerScoreLabel}</span>}
-          <span className="text-caption text-gray-700">Recorded DemoStrike data</span>
+  return (
+    <ResolvedMatchContext.Provider value={resolved}>
+      <MatchContext.Provider value={detail}>
+        <div className="flex flex-wrap items-center justify-between gap-8 border-b border-gray-300 bg-gray-100 px-16 py-8">
+          <div className="flex flex-wrap items-center gap-x-8 gap-y-4">
+            <Link to="/matches" className="ds-link text-body-strong no-underline hover:underline">Matches</Link>
+            <span className="text-gray-500">/</span>
+            <span className="ds-mono text-body-strong text-gray-900">{detail.summary.mapName}</span>
+            {headerScoreLabel && <span className="ds-pill ds-mono">{headerScoreLabel}</span>}
+          </div>
+          <div className="flex flex-wrap items-center gap-8">
+            <Link to="grenades/finder" className="ds-btn-ghost text-caption no-underline">Grenade Finder</Link>
+            <Link to="/videos" className="ds-btn-ghost text-caption no-underline">Capture Queue</Link>
+            <span className={resolved.writable ? 'ds-pill ds-pill-ok' : 'ds-pill'}>
+              {resolved.writable ? 'Managed library' : 'Read only'}
+            </span>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-8">
-          <Link to="grenades/finder" className="ds-btn-ghost text-caption no-underline">Grenade Finder</Link>
-          <Link to="/videos" className="ds-btn-ghost text-caption no-underline">Capture Queue</Link>
-          <span className={resolved.writable ? 'ds-pill ds-pill-ok' : 'ds-pill'}>
-            {resolved.writable ? 'Managed library' : 'Read only'}
-          </span>
-        </div>
-      </div>
-      {detail.summary.parserCapability === 'test-synthetic-combat-v1' && <p role="note" className="border-b border-gray-300 bg-gray-100 px-16 py-8 text-gray-700">
-        Synthetic CI fixture: combat facts bypassed the CS2 demo decoder. These rows test import and display only.
-      </p>}
-      <TabLinks>
-        <TabLink url="">Overview</TabLink>
-        <TabLink url="rounds" end={false}>Rounds</TabLink>
-        <TabLink url="players" end={false}>Players</TabLink>
-        <TabLink url="heatmap" end={false}>Heatmap</TabLink>
-        <TabLink url="weapons" end={false}>Weapons</TabLink>
-        <TabLink url="duels" end={false}>Duels</TabLink>
-        <TabLink url="grenades" end={false}>Utility</TabLink>
-        <TabLink url="economy" end={false}>Economy</TabLink>
-        <TabLink url="viewer-2d" end={false}>2D Viewer</TabLink>
-        <TabLink url="chat" end={false}>Chat</TabLink>
-        <TabLink url="video" end={false}>Video</TabLink>
-      </TabLinks>
-      <Outlet />
-    </MatchContext.Provider>
-  </ResolvedMatchContext.Provider>;
+        {detail.summary.parserCapability === 'test-synthetic-combat-v1' && (
+          <p role="note" className="border-b border-gray-300 bg-gray-75 px-16 py-8 text-caption text-gray-700">
+            Synthetic CI fixture: combat facts bypassed the CS2 demo decoder. These rows test import and display only.
+          </p>
+        )}
+        <TabLinks>
+          <TabLink url="">Overview</TabLink>
+          <TabLink url="rounds" end={false}>Rounds</TabLink>
+          <TabLink url="players" end={false}>Players</TabLink>
+          <TabLink url="heatmap" end={false}>Heatmap</TabLink>
+          <TabLink url="weapons" end={false}>Weapons</TabLink>
+          <TabLink url="duels" end={false}>Duels</TabLink>
+          <TabLink url="grenades" end={false}>Utility</TabLink>
+          <TabLink url="economy" end={false}>Economy</TabLink>
+          <TabLink url="viewer-2d" end={false}>2D Viewer</TabLink>
+          <TabLink url="chat" end={false}>Chat</TabLink>
+        </TabLinks>
+        <Outlet />
+      </MatchContext.Provider>
+    </ResolvedMatchContext.Provider>
+  );
 }

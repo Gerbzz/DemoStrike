@@ -14,12 +14,20 @@ const UPSTREAM_COMMIT = '5f394d4d628b967ea106fbb08f74108e34aa7c08';
 const swapAliases = [
   { find: './index.css', replacement: path.resolve(portedRoot, 'index.css') },
   { find: 'csdm/ui/title-bar/title-bar', replacement: path.resolve(portedRoot, 'brand-title-bar.tsx') },
+  { find: './drop-zone', replacement: path.resolve(portedRoot, 'drop-zone.tsx') },
   { find: './about/about', replacement: path.resolve(portedRoot, 'brand-about.tsx') },
+  { find: './ui/ui-settings', replacement: path.resolve(portedRoot, 'ui-settings.tsx') },
+  { find: './folders/folders-settings', replacement: path.resolve(portedRoot, 'folders-settings.tsx') },
+  { find: './video/video-settings', replacement: path.resolve(portedRoot, 'capture-settings.tsx') },
   { find: './database/database-settings', replacement: path.resolve(portedRoot, 'database-settings.tsx') },
   { find: './error-boundary', replacement: path.resolve(portedRoot, 'error-boundary.tsx') },
-  // Hide online-only FACEIT / 5EPlay / Renown / Valve downloads & VAC bans cleanly
+  // Offline-only studio navigation, settings, and player controls
   { find: 'csdm/ui/left-bar/left-bar', replacement: path.resolve(portedRoot, 'left-bar.tsx') },
   { find: 'csdm/ui/settings/settings-tabs', replacement: path.resolve(portedRoot, 'settings-tabs.tsx') },
+  { find: 'csdm/ui/analyses/analyses', replacement: path.resolve(portedRoot, 'import-queue-view.tsx') },
+  { find: './player-tabs', replacement: path.resolve(portedRoot, 'player-tabs.tsx') },
+  { find: './player-action-bar', replacement: path.resolve(portedRoot, 'player-action-bar.tsx') },
+  { find: './player-context-menu', replacement: path.resolve(portedRoot, 'player-context-menu.tsx') },
   { find: './downloads/download-view', replacement: path.resolve(portedRoot, 'online-not-available.tsx') },
   { find: './bans/ban-settings', replacement: path.resolve(portedRoot, 'online-not-available.tsx') },
   { find: './integrations/integrations-settings', replacement: path.resolve(portedRoot, 'online-not-available.tsx') },
@@ -55,8 +63,7 @@ const swapAliases = [
   { find: 'csdm/ui/match/duels/opening-duels-stats/opening-duels-stats', replacement: path.resolve(portedRoot, 'match-opening-duels.tsx') },
   { find: 'csdm/ui/match/duels/players-duels-matrix', replacement: path.resolve(portedRoot, 'observed-duels.tsx') },
   { find: 'csdm/ui/match/weapons/weapons', replacement: path.resolve(portedRoot, 'match-weapons.tsx') },
-  // Mount the pinned CSDM canvas, controls, and drawing hooks. Only the
-  // Electron data/radar edges and unrecorded equipment/audio panels adapt.
+  // Mount the pinned CSDM canvas, controls, and drawing hooks.
   { find: 'csdm/ui/match/viewer-2d/viewer-2d-loader', replacement: path.resolve(portedRoot, 'native-original-viewer-2d.tsx') },
   { find: 'csdm/ui/match/use-current-match', replacement: path.resolve(portedRoot, 'native-original-viewer-match.ts') },
   { find: '../use-current-match', replacement: path.resolve(portedRoot, 'native-original-viewer-match.ts') },
@@ -69,9 +76,7 @@ const swapAliases = [
   { find: 'csdm/ui/match/chat-messages/chat-messages', replacement: path.resolve(portedRoot, 'match-chat.tsx') },
   { find: 'csdm/ui/match/economy/economy', replacement: path.resolve(portedRoot, 'match-economy.tsx') },
   { find: 'csdm/ui/demos/demos', replacement: path.resolve(portedRoot, 'demos.tsx') },
-  // The preserved provider imports this client relatively; redirect that
-  // edge so the app never attempts a localhost Electron WebSocket. (All
-  // `csdm/ui/web-socket-client` imports upstream are erased `import type`.)
+  // Redirect Electron WebSocket client so the renderer never dials localhost WS.
   { find: '../web-socket-client', replacement: path.resolve(portedRoot, 'web-socket-client.ts') },
 ];
 
@@ -94,19 +99,16 @@ function swapTrackerPlugin() {
       }
     },
     async resolveId(source, importer) {
-      // Rolldown runs resolve.alias in Rust before JS resolveId hooks, so both
-      // swapAliases and the /^csdm\// fallback are resolved here to preserve
-      // exact precedence and count every matched swap (Trap T-43).
       for (const alias of swapAliases) {
         const matched = alias.find instanceof RegExp ? alias.find.test(source) : source === alias.find;
         if (matched) {
           const key = String(alias.find);
           hitCounts.set(key, (hitCounts.get(key) ?? 0) + 1);
-          return alias.replacement;
+          return normalizeId(alias.replacement);
         }
       }
       if (source.startsWith('csdm/')) {
-        const target = path.join(originalSource, source.slice('csdm/'.length));
+        const target = normalizeId(path.join(originalSource, source.slice('csdm/'.length)));
         return this.resolve(target, importer, { skipSelf: true });
       }
       return null;
@@ -150,8 +152,6 @@ export default {
   root: portedRoot,
   define: {
     ...upstream.define,
-    // Electron injected this at runtime; the Tauri renderer must supply it
-    // at build time. Keep a single production startup/effect cycle.
     REACT_STRICT_MODE_ENABLED: 'false',
   },
   plugins: [
@@ -161,12 +161,10 @@ export default {
   resolve: {
     ...upstream.resolve,
     alias: [
-      // The ported component lives outside the upstream package root, while
-      // React Compiler adds this import after resolving its source file.
-      { find: /^react$/, replacement: path.resolve(upstreamModules, 'react/index.js') },
-      { find: /^react-router$/, replacement: path.resolve(upstreamModules, 'react-router') },
-      { find: 'react/compiler-runtime', replacement: path.resolve(upstreamModules, 'react/compiler-runtime.js') },
-      { find: 'react/jsx-runtime', replacement: path.resolve(upstreamModules, 'react/jsx-runtime.js') },
+      { find: /^react$/, replacement: normalizeId(path.resolve(upstreamModules, 'react/index.js')) },
+      { find: /^react-router$/, replacement: normalizeId(path.resolve(upstreamModules, 'react-router')) },
+      { find: 'react/compiler-runtime', replacement: normalizeId(path.resolve(upstreamModules, 'react/compiler-runtime.js')) },
+      { find: 'react/jsx-runtime', replacement: normalizeId(path.resolve(upstreamModules, 'react/jsx-runtime.js')) },
     ],
   },
   build: {

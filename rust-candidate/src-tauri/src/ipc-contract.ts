@@ -70,8 +70,13 @@ export interface DemoStrikeIpc {
   csdm_remove_from_utility_collection: Call<{ collectionId: number, eventId: number, libraryPath?: string | null }, null>
   csdm_queue_utility_for_capture: Call<{ eventIds: Array<number>, groupUtilitySets?: boolean | null, utilitySetWindow?: number | null, outputDir?: string | null, libraryPath?: string | null }, QueuedCaptureJobReceipt>
   csdm_list_utility_capture_jobs: Call<{ libraryPath?: string | null }, Array<UtilityCaptureJob>>
-  csdm_window_action: Call<{ action: 'is-maximized' | 'maximize' | 'unmaximize' | 'minimize' | 'close' }, boolean>
+  csdm_window_action: Call<{ action: 'is-maximized' | 'maximize' | 'unmaximize' | 'minimize' | 'close' | 'start-dragging' }, boolean>
   csdm_choose_library: Call<Record<string, never>, string | null>
+  csdm_choose_file: Call<{ title?: string | null, filterName?: string | null, extensions?: Array<string> | null }, string | null>
+  csdm_reveal_path: Call<{ path: string }, boolean>
+  csdm_path_exists: Call<{ path: string }, boolean>
+  csdm_get_library_info: Call<{ libraryPath?: string | null }, LibraryInfo>
+  csdm_export_dcn_catalog_json: Call<{ filename: string, contents: string, outputDir?: string | null }, SavedDcnCatalogFile>
   csdm_list_demo_files: Call<{ folder: string }, Array<DemoFile>>
   csdm_choose_demo_folder: Call<Record<string, never>, string | null>
   csdm_capture_preflight: Call<{ payload?: PreflightPayload | null }, PreflightStatus>
@@ -1871,4 +1876,22 @@ export type FallbackProviderCapabilities = {
   playerPov: boolean
   thirdPersonCamera: boolean
   projectileCamera: boolean
+}
+
+export type LibraryInfo = {
+  path: string
+  exists: boolean
+  writable: boolean
+  sizeBytes: number
+  journalMode: string
+  matchCount: number
+  utilityEventCount: number
+  captureJobCount: number
+}
+
+export type SavedDcnCatalogFile = {
+  path: string
+  directory: string
+  filename: string
+  bytesWritten: number
 }

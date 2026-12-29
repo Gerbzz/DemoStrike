@@ -1,10 +1,17 @@
 import React, { useState } from 'react';
-import { Button } from 'csdm/ui/components/buttons/button';
 import { describe, invoke } from './match-data';
+import { IconFolder, IconUpload } from './ds-icons';
 
 export type ImportReceipt = { path: string; matchId: number; mapName: string; playerCount: number; roundCount: number };
-export type ImportJob = { id: number; demoPath: string; state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
-  recovered: boolean; receipt: ImportReceipt | null; error: string | null; createdAt: string };
+export type ImportJob = {
+  id: number;
+  demoPath: string;
+  state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  recovered: boolean;
+  receipt: ImportReceipt | null;
+  error: string | null;
+  createdAt: string;
+};
 
 type DemoFileEntry = { name: string; path: string; sizeBytes: number; modifiedAt: number | null };
 
@@ -74,37 +81,46 @@ export function DemoImport({ onQueued, onStart }: {
   }
 
   return (
-    <div className="ds-panel flex w-full flex-col gap-y-10 p-16 text-left">
-      <div className="flex flex-wrap items-center justify-between gap-8">
-        <label htmlFor="demo-import-path" className="text-body-strong text-gray-900">Import a CS2 demo</label>
-        <span className="ds-pill ds-pill-accent">Native CS2 Parser</span>
-      </div>
+    <div className="ds-surface flex w-full flex-col gap-y-10 p-16 text-left">
+      <label htmlFor="demo-import-path" className="text-body-strong text-gray-900">Import a CS2 demo</label>
       <p className="text-caption text-gray-700">
-        Analyze a local .dem file or entire demo folder into DemoStrike&apos;s managed SQLite library. Source files stay untouched in place.
+        Parse a local .dem file or entire demo folder into DemoStrike&apos;s SQLite library. Original demo files are never modified.
       </p>
       <input
         id="demo-import-path"
-        className="ds-mono w-full rounded-4 border border-gray-400 bg-gray-75 px-10 py-8 text-body select-text"
+        className="ds-mono w-full rounded-4 border border-gray-400 bg-gray-75 px-10 py-8 text-body"
         value={demoPath}
         onChange={(event) => setDemoPath(event.target.value)}
+        onKeyDown={(event) => { if (event.key === 'Enter' && demoPath.trim() && !working) void importDemo(); }}
         disabled={working}
         placeholder="C:\path\to\match.dem"
       />
       <div className="flex flex-wrap items-center gap-8">
-        <Button isDisabled={working || !demoPath.trim()} onClick={() => void importDemo()}>Import demo</Button>
-        <Button isDisabled={working} onClick={() => void chooseDemo()}>Browse demos</Button>
         <button
           type="button"
           disabled={working}
-          onClick={() => void importFolder()}
-          className="ds-btn-secondary"
+          onClick={() => void chooseDemo()}
+          className={demoPath.trim() ? 'ds-btn-secondary' : 'ds-btn-strike'}
         >
-          Import folder (.dem)
+          <IconUpload size={14} />
+          <span>Browse demos</span>
+        </button>
+        <button
+          type="button"
+          disabled={working || !demoPath.trim()}
+          onClick={() => void importDemo()}
+          className={demoPath.trim() ? 'ds-btn-strike' : 'ds-btn-secondary'}
+        >
+          <span>Import demo</span>
+        </button>
+        <button type="button" disabled={working} onClick={() => void importFolder()} className="ds-btn-secondary">
+          <IconFolder size={14} />
+          <span>Import folder</span>
         </button>
       </div>
       {working && <p role="status" className="text-caption text-gray-700">Adding demo to the import queue.</p>}
-      {folderStatus && <p role="status" className="text-caption text-green-500 select-text">{folderStatus}</p>}
-      {error && <p role="alert" className="text-caption text-red-500 select-text">Import failed: {error}</p>}
+      {folderStatus && <p role="status" className="ds-banner-ok p-8 text-caption">{folderStatus}</p>}
+      {error && <p role="alert" className="ds-banner-err p-8 text-caption">Import failed: {error}</p>}
     </div>
   );
 }

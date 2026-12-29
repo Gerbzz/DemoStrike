@@ -22,8 +22,8 @@ assert.ok(bundle.includes('Could not open this view'), 'Ported recoverable error
 assert.ok(bundle.includes('list_matches') && bundle.includes('get_match_detail'), 'Read-only DemoStrike library bridge was not included');
 assert.ok(bundle.includes('Recorded rounds') && bundle.includes('Recorded players'), 'Nested match routes were not included');
 assert.ok(bundle.includes('Round history') && bundle.includes('Recorded death events'), 'Partial original rounds layout was not included');
-assert.ok(bundle.includes('Raw DMG') && bundle.includes('Map preview unavailable'), 'Partial original overview was not included');
-assert.ok(bundle.includes('Recorded utility') && bundle.includes('This match analysis is still being ported'), 'Utility and unsupported-route states were not included');
+assert.ok(bundle.includes('Raw DMG') && bundle.includes('Round timeline'), 'Match overview layout was not included');
+assert.ok(bundle.includes('Recorded utility') && bundle.includes('Use Capture Queue'), 'Utility and capture redirect views were not included');
 assert.ok(bundle.includes('csdm_choose_library'), 'Native library picker was not included');
 assert.ok(bundle.includes('csdm_enqueue_demo') && bundle.includes('csdm_list_import_jobs') && bundle.includes('csdm_choose_demo'), 'Native demo import queue was not included');
 assert.ok(bundle.includes('csdm_list_demo_files') && bundle.includes('csdm_choose_demo_folder'), 'Read-only demo-folder route was not included');

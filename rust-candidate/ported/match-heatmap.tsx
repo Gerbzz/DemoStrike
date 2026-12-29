@@ -111,11 +111,11 @@ export function MatchHeatmap() {
     if (radarBitmap) {
       ctx.drawImage(radarBitmap, 0, 0, 1024, 1024);
     } else {
-      ctx.fillStyle = '#161b22';
+      ctx.fillStyle = '#0d1017';
       ctx.fillRect(0, 0, 1024, 1024);
       for (let i = 0; i <= 16; i++) {
         const p = i * 64;
-        ctx.strokeStyle = i % 4 === 0 ? '#334155' : '#222b38';
+        ctx.strokeStyle = i % 4 === 0 ? '#263147' : '#182030';
         ctx.lineWidth = i % 4 === 0 ? 2 : 1;
         ctx.beginPath();
         ctx.moveTo(p, 0);
@@ -124,7 +124,7 @@ export function MatchHeatmap() {
         ctx.lineTo(1024, p);
         ctx.stroke();
       }
-      ctx.fillStyle = '#8b99ad';
+      ctx.fillStyle = '#9aa7c0';
       ctx.font = '600 22px sans-serif';
       ctx.fillText(`${detail.summary.mapName}${hasTwoLevels ? ` · ${radarLevel.toUpperCase()} LEVEL` : ''} · 1024x1024 CALIBRATED GRID`, 24, 42);
     }
@@ -184,19 +184,19 @@ export function MatchHeatmap() {
 
   return (
     <Content>
-      <div className="mb-12 flex flex-wrap items-end justify-between gap-12">
+      <div className="ds-surface mb-12 flex flex-wrap items-center justify-between gap-12 p-16">
         <div>
-          <h1 className="text-title">Match heatmap</h1>
-          <p className="mt-4 max-w-[760px] text-gray-700">
-            Spatial density plotted from recorded DemoStrike coordinates on calibrated 1024x1024 map space. Events without recorded world coordinates are omitted rather than estimated.
+          <h1 className="text-title text-gray-900">Match heatmap</h1>
+          <p className="mt-4 max-w-[700px] text-gray-700">
+            Spatial density plotted from recorded world coordinates on calibrated 1024x1024 map space.
           </p>
         </div>
         <div className="flex items-center gap-12">
-          <span className="text-body-strong tabular-nums" data-heatmap-point-count={points.length}>
+          <span className="ds-mono text-caption text-gray-800" data-heatmap-point-count={points.length}>
             {loading ? 'Loading points...' : `${points.length} recorded points`}
           </span>
           {map && (
-            <label className="cursor-pointer rounded border border-gray-400 px-12 py-6 text-blue-600 hover:bg-gray-100">
+            <label className="ds-btn-secondary cursor-pointer">
               Choose local radar PNG
               <input
                 className="sr-only"
@@ -210,23 +210,23 @@ export function MatchHeatmap() {
         </div>
       </div>
 
-      {radarError && <p role="alert" className="mb-8 text-red-600">{radarError}</p>}
-      {error && <p role="alert" className="mb-8 rounded border border-red-400 p-8 text-red-700">{error}</p>}
+      {radarError && <p role="alert" className="ds-banner-err mb-8 p-10 text-caption">{radarError}</p>}
+      {error && <p role="alert" className="ds-banner-err mb-8 p-10 text-caption">{error}</p>}
 
       {!map ? (
-        <div className="rounded-8 border border-gray-300 p-24 text-gray-700" role="status">
+        <div className="ds-surface p-24 text-gray-700" role="status">
           Map <strong>{detail.summary.mapName}</strong> has no verified CS2 radar calibration yet.
         </div>
       ) : (
         <div className="flex flex-col gap-16 lg:flex-row">
-          <aside className="flex w-full shrink-0 flex-col gap-12 rounded-8 border border-gray-300 bg-gray-50 p-12 lg:w-[300px]" aria-label="Heatmap filters">
-            <label className="flex flex-col gap-4 text-body-strong">
+          <aside className="ds-surface flex w-full shrink-0 flex-col gap-12 p-12 lg:w-[300px]" aria-label="Heatmap filters">
+            <label className="flex flex-col gap-4 text-caption font-semibold uppercase tracking-wide text-gray-600">
               Event stream
               <select
                 aria-label="Heatmap event"
                 value={event}
                 onChange={(e) => setEvent(e.target.value as HeatmapEventKey)}
-                className="rounded-4 border border-gray-400 bg-gray-75 p-8 font-normal"
+                className="rounded-4 border border-gray-400 bg-gray-75 p-8 text-body font-normal"
               >
                 {EVENT_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -235,13 +235,13 @@ export function MatchHeatmap() {
             </label>
 
             <div className="grid grid-cols-2 gap-8">
-              <label className="flex flex-col gap-4 text-gray-700">
+              <label className="flex flex-col gap-4 text-caption text-gray-700">
                 Round
                 <select
                   aria-label="Round"
                   value={roundFilter}
                   onChange={(e) => setRoundFilter(e.target.value)}
-                  className="rounded-4 border border-gray-400 bg-gray-75 p-8"
+                  className="rounded-4 border border-gray-400 bg-gray-75 p-8 text-body"
                 >
                   <option value="all">All rounds</option>
                   {detail.rounds.map((r) => (
@@ -250,13 +250,13 @@ export function MatchHeatmap() {
                 </select>
               </label>
 
-              <label className="flex flex-col gap-4 text-gray-700">
+              <label className="flex flex-col gap-4 text-caption text-gray-700">
                 Side
                 <select
                   aria-label="Side"
                   value={sideFilter}
                   onChange={(e) => setSideFilter(e.target.value)}
-                  className="rounded-4 border border-gray-400 bg-gray-75 p-8"
+                  className="rounded-4 border border-gray-400 bg-gray-75 p-8 text-body"
                 >
                   <option value="all">Both sides</option>
                   <option value="CT">CT</option>
@@ -265,13 +265,13 @@ export function MatchHeatmap() {
               </label>
             </div>
 
-            <label className="flex flex-col gap-4 text-gray-700">
+            <label className="flex flex-col gap-4 text-caption text-gray-700">
               Team
               <select
                 aria-label="Team"
                 value={teamFilter}
                 onChange={(e) => setTeamFilter(e.target.value)}
-                className="rounded-4 border border-gray-400 bg-gray-75 p-8"
+                className="rounded-4 border border-gray-400 bg-gray-75 p-8 text-body"
               >
                 <option value="all">All teams</option>
                 {teamOptions.map((name) => (
@@ -280,13 +280,13 @@ export function MatchHeatmap() {
               </select>
             </label>
 
-            <label className="flex flex-col gap-4 text-gray-700">
+            <label className="flex flex-col gap-4 text-caption text-gray-700">
               Player
               <select
                 aria-label="Player"
                 value={playerFilter}
                 onChange={(e) => setPlayerFilter(e.target.value)}
-                className="rounded-4 border border-gray-400 bg-gray-75 p-8"
+                className="rounded-4 border border-gray-400 bg-gray-75 p-8 text-body"
               >
                 <option value="all">All players</option>
                 {detail.players.map((p) => (
@@ -296,13 +296,13 @@ export function MatchHeatmap() {
             </label>
 
             {hasTwoLevels && (
-              <label className="flex flex-col gap-4 text-gray-700">
+              <label className="flex flex-col gap-4 text-caption text-gray-700">
                 Radar level (Z split {map.thresholdZ})
                 <select
                   aria-label="Radar level"
                   value={radarLevel}
                   onChange={(e) => setRadarLevel(e.target.value as 'upper' | 'lower')}
-                  className="rounded-4 border border-gray-400 bg-gray-75 p-8"
+                  className="rounded-4 border border-gray-400 bg-gray-75 p-8 text-body"
                 >
                   <option value="upper">Upper level</option>
                   <option value="lower">Lower level</option>
@@ -311,16 +311,16 @@ export function MatchHeatmap() {
             )}
 
             <div className="border-t border-gray-300 pt-12">
-              <label className="flex flex-col gap-4 text-gray-700">
-                <span>Radius: <strong className="tabular-nums">{radius}px</strong></span>
+              <label className="flex flex-col gap-4 text-caption text-gray-700">
+                <span>Radius: <strong className="tabular-nums text-gray-900">{radius}px</strong></span>
                 <input type="range" min={8} max={64} value={radius} onChange={(e) => setRadius(Number(e.target.value))} />
               </label>
-              <label className="mt-8 flex flex-col gap-4 text-gray-700">
-                <span>Blur: <strong className="tabular-nums">{blur}px</strong></span>
+              <label className="mt-8 flex flex-col gap-4 text-caption text-gray-700">
+                <span>Blur: <strong className="tabular-nums text-gray-900">{blur}px</strong></span>
                 <input type="range" min={4} max={48} value={blur} onChange={(e) => setBlur(Number(e.target.value))} />
               </label>
-              <label className="mt-8 flex flex-col gap-4 text-gray-700">
-                <span>Opacity: <strong className="tabular-nums">{Math.round(alpha * 100)}%</strong></span>
+              <label className="mt-8 flex flex-col gap-4 text-caption text-gray-700">
+                <span>Opacity: <strong className="tabular-nums text-gray-900">{Math.round(alpha * 100)}%</strong></span>
                 <input type="range" min={20} max={100} value={Math.round(alpha * 100)} onChange={(e) => setAlpha(Number(e.target.value) / 100)} />
               </label>
             </div>
@@ -337,13 +337,13 @@ export function MatchHeatmap() {
                 setBlur(18);
                 setAlpha(0.85);
               }}
-              className="rounded-4 border border-gray-400 px-12 py-8 hover:bg-gray-100"
+              className="ds-btn-secondary w-full"
             >
               Reset filters
             </button>
           </aside>
 
-          <div className="flex min-w-0 flex-1 flex-col items-center justify-center rounded-8 border border-gray-300 bg-[#161b22] p-12">
+          <div className="flex min-w-0 flex-1 flex-col items-center justify-center rounded-8 border border-gray-300 bg-[#0d1017] p-12">
             <div className="relative aspect-square w-full max-w-[680px]">
               <canvas
                 ref={displayCanvasRef}
@@ -353,9 +353,9 @@ export function MatchHeatmap() {
                 aria-label={`Match heatmap canvas for ${detail.summary.mapName}`}
               />
               {!loading && points.length === 0 && (
-                <div className="pointer-events-none absolute inset-x-16 bottom-16 rounded-8 bg-[#0f172ae6] p-12 text-center text-white" role="status">
+                <div className="pointer-events-none absolute inset-x-16 bottom-16 rounded-8 border border-[#323d56] bg-[#0d1017eb] p-12 text-center text-[#f3f6fc]" role="status">
                   {event === 'shots' && !csdmMatch.shotsRecorded
-                    ? 'Weapon-fire coordinates were not recorded for this import. Re-import with DemoStrike v3 to populate shot heatmaps.'
+                    ? 'Weapon-fire coordinates were not recorded in this demo import.'
                     : (event === 'kills' || event === 'deaths') && !csdmMatch.positionsRecorded
                       ? 'No player position samples were recorded at combat ticks for these filters.'
                       : 'No recorded coordinates match the selected heatmap filters.'}
