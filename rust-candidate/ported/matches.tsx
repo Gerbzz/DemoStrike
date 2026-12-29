@@ -19,19 +19,19 @@ import type { DcnCatalogExportReceipt } from './dcn-studio';
 import { IconDownload, IconExternal, IconFilm, IconFolder, IconRefresh, IconUpload } from './ds-icons';
 
 const columns: readonly Column<MatchSummary>[] = [
-  { id: 'fileName', accessor: 'fileName', headerText: 'Demo', headerTooltip: 'Demo file name', width: 290 },
-  { id: 'mapName', accessor: 'mapName', headerText: 'Map', headerTooltip: 'Recorded map', width: 145 },
-  { id: 'scoreCt', accessor: 'scoreCt', headerText: 'CT', headerTooltip: 'Recorded CT score', width: 64, textAlign: 'right' },
-  { id: 'scoreT', accessor: 'scoreT', headerText: 'T', headerTooltip: 'Recorded T score', width: 64, textAlign: 'right' },
-  { id: 'roundCount', accessor: 'roundCount', headerText: 'Rounds', headerTooltip: 'Recorded rounds', width: 96, textAlign: 'right' },
-  { id: 'playerCount', accessor: 'playerCount', headerText: 'Players', headerTooltip: 'Recorded players', width: 96, textAlign: 'right' },
-  { id: 'utilityCount', accessor: 'utilityCount', headerText: 'Utility', headerTooltip: 'Recorded utility events', width: 92, textAlign: 'right' },
+  { id: 'fileName', accessor: 'fileName', headerText: 'Demo', headerTooltip: 'Demo file name', width: 245 },
+  { id: 'mapName', accessor: 'mapName', headerText: 'Map', headerTooltip: 'Recorded map', width: 112 },
+  { id: 'scoreCt', accessor: 'scoreCt', headerText: 'CT', headerTooltip: 'Recorded CT score', width: 52, textAlign: 'right' },
+  { id: 'scoreT', accessor: 'scoreT', headerText: 'T', headerTooltip: 'Recorded T score', width: 52, textAlign: 'right' },
+  { id: 'roundCount', accessor: 'roundCount', headerText: 'Rounds', headerTooltip: 'Recorded rounds', width: 84, textAlign: 'right' },
+  { id: 'playerCount', accessor: 'playerCount', headerText: 'Players', headerTooltip: 'Recorded players', width: 84, textAlign: 'right' },
+  { id: 'utilityCount', accessor: 'utilityCount', headerText: 'Utility', headerTooltip: 'Recorded utility events', width: 82, textAlign: 'right' },
   {
     id: 'duration',
     accessor: (match: MatchSummary) => durationSeconds(match) ?? 'Unavailable',
     headerText: 'Duration',
     headerTooltip: 'Duration from recorded ticks and tick rate',
-    width: 112,
+    width: 96,
     formatter: (seconds: number | string) => (typeof seconds === 'number' ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : '—'),
   },
   {
@@ -39,7 +39,7 @@ const columns: readonly Column<MatchSummary>[] = [
     accessor: 'importedAt',
     headerText: 'Imported',
     headerTooltip: 'DemoStrike import time',
-    width: 210,
+    width: 175,
     formatter: (value: string) => {
       const date = new Date(value);
       return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
@@ -143,62 +143,65 @@ function SourceMatches({ path, onChangeLibrary }: { path: string; onChangeLibrar
 
   return (
     <>
-      <ActionBar
-        start={
-          <>
-            <button
-              type="button"
-              onClick={() => setShowImport((value) => !value)}
-              className="ds-btn-strike"
-            >
-              <IconUpload size={14} />
-              <span>{showImport ? 'Close import' : 'Import demo'}</span>
-            </button>
-            <button
-              type="button"
-              disabled={selectedId === null}
-              onClick={() => {
-                if (selectedId !== null) void navigate(matchRouteKey(selectedId));
-              }}
-              className="ds-btn-secondary"
-            >
-              Open match
-            </button>
-            <button
-              type="button"
-              disabled={exportingDcn || matches.length === 0}
-              onClick={() => void handleExportDcn()}
-              className="ds-btn-secondary"
-              title="Write recorded utility throws from this library to a Daily CS Nades JSON catalog file"
-            >
-              <IconDownload size={14} />
-              <span>{exportingDcn ? 'Exporting...' : 'Export DCN'}</span>
-            </button>
-            <button type="button" onClick={() => setRefresh((value) => value + 1)} className="ds-btn-ghost" title="Refresh matches">
-              <IconRefresh size={14} />
-              <span>Refresh</span>
-            </button>
-            <button type="button" onClick={onChangeLibrary} className="ds-btn-ghost">
-              Change library
-            </button>
-          </>
-        }
-        end={
-          <div className="flex flex-wrap items-center gap-8">
-            <PreflightStatusPill preflight={preflight} onRefresh={() => void refreshPreflight()} compact />
-            <input
-              aria-label="Find match"
-              placeholder="Filter map or demo..."
-              className="w-[180px] rounded-4 border border-gray-400 bg-gray-75 px-10 py-6 text-body"
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value);
-                table.setFuzzySearchText(event.target.value);
-              }}
-            />
-          </div>
-        }
-      />
+      <div className="ds-matches-bar">
+        <ActionBar
+          start={
+            <>
+              <button
+                type="button"
+                onClick={() => setShowImport((value) => !value)}
+                className="ds-btn-strike whitespace-nowrap"
+              >
+                <IconUpload size={14} />
+                <span>{showImport ? 'Close import' : 'Import demo'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={selectedId === null}
+                onClick={() => {
+                  if (selectedId !== null) void navigate(matchRouteKey(selectedId));
+                }}
+                className="ds-btn-secondary whitespace-nowrap"
+              >
+                Open match
+              </button>
+              <button
+                type="button"
+                disabled={exportingDcn || matches.length === 0}
+                onClick={() => void handleExportDcn()}
+                className="ds-btn-secondary whitespace-nowrap"
+                title="Write recorded utility throws from this library to a Daily CS Nades JSON catalog file"
+              >
+                <IconDownload size={14} />
+                <span>{exportingDcn ? 'Exporting...' : 'Export DCN'}</span>
+              </button>
+              <button type="button" onClick={() => setRefresh((value) => value + 1)} className="ds-btn-ghost whitespace-nowrap" title="Refresh matches">
+                <IconRefresh size={14} />
+                <span className="ds-hide-compact">Refresh</span>
+              </button>
+              <button type="button" onClick={onChangeLibrary} className="ds-btn-ghost whitespace-nowrap" title="Switch SQLite library">
+                <span className="ds-hide-compact">Change library</span>
+                <span className="ds-show-compact">Library</span>
+              </button>
+            </>
+          }
+          end={
+            <div className="flex flex-nowrap items-center gap-8">
+              <PreflightStatusPill preflight={preflight} onRefresh={() => void refreshPreflight()} compact />
+              <input
+                aria-label="Find match"
+                placeholder="Filter map or demo..."
+                className="ds-matches-search w-[180px] rounded-4 border border-gray-400 bg-gray-75 px-10 py-6 text-body"
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  table.setFuzzySearchText(event.target.value);
+                }}
+              />
+            </div>
+          }
+        />
+      </div>
 
       {showImport && (
         <div className="border-b border-gray-300 bg-gray-75 px-16 py-12">

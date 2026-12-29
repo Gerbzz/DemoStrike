@@ -94,6 +94,24 @@ export class WebSocketClient {
         return invoke('csdm_fetch_team', { payload: message.payload, libraryPath });
       case 'fetch-player-sprays':
         return Promise.resolve([]);
+      case 'reset-tables-state': {
+        try {
+          for (const store of [window.localStorage, window.sessionStorage]) {
+            const keys: string[] = [];
+            for (let i = 0; i < store.length; i += 1) {
+              const key = store.key(i);
+              if (key && (key.startsWith('table:') || key.startsWith('table-') || key.includes('table-state'))) {
+                keys.push(key);
+              }
+            }
+            for (const key of keys) store.removeItem(key);
+          }
+        } catch {
+          // ignore storage restrictions
+        }
+        this.emit('reset-tables-state', undefined);
+        return Promise.resolve({});
+      }
       default: {
         const request = invoke('csdm_request', { name: message.name, payload: message.payload, libraryPath });
         if (message.name === 'connect-database') {

@@ -142,10 +142,13 @@ export function Economy() {
                       </div>
                     </div>
 
-                    <div className="text-right text-caption tabular-nums text-gray-700">
+                    <div
+                      className="text-right text-caption font-medium tabular-nums"
+                      style={{ color: delta === 0 ? 'var(--ds-text-muted)' : delta > 0 ? 'var(--color-ct)' : 'var(--color-terro)' }}
+                    >
                       {delta === 0
                         ? 'Even'
-                        : `${delta > 0 ? '+' : '-'}$${Math.abs(delta).toLocaleString()} ${delta > 0 ? teamA.name : teamB.name}`}
+                        : `+$${Math.abs(delta).toLocaleString()} ${delta > 0 ? teamA.name : teamB.name}`}
                     </div>
                   </div>
                 );

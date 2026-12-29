@@ -6,6 +6,7 @@
 @theme {
   --spacing-6: 6px;
   --spacing-14: 14px;
+  --radius-6: 6px;
 }
 
 :root {
@@ -108,13 +109,13 @@ html {
   --ds-accent: #f97316;
   --ds-accent-hover: #ea580c;
   --ds-accent-ink: #0b0e14;
-  --ds-accent-text: #b45309;
-  --ds-accent-text-hover: #9a3412;
-  --ds-accent-soft: rgba(249, 115, 22, 0.14);
-  --ds-accent-border: rgba(194, 65, 12, 0.45);
+  --ds-accent-text: #9a3412;
+  --ds-accent-text-hover: #7c2d12;
+  --ds-accent-soft: rgba(249, 115, 22, 0.12);
+  --ds-accent-border: rgba(154, 52, 18, 0.42);
 
-  --ds-link: #b45309;
-  --ds-link-hover: #9a3412;
+  --ds-link: #9a3412;
+  --ds-link-hover: #7c2d12;
 
   --ds-ok-bg: rgba(4, 120, 87, 0.1);
   --ds-ok-border: rgba(4, 120, 87, 0.35);
@@ -199,12 +200,36 @@ html.dark {
     color: var(--ds-selection-fg);
   }
 
-  /* Unify upstream text-blue-600 links with studio link palette in Light theme (>= 5.1:1 AA) */
+  /* Unify upstream text-blue-500 / text-blue-600 links with studio link palette in Light & Dark themes (>= 5.1:1 AA) */
+  html:not(.dark) .text-blue-500,
   html:not(.dark) .text-blue-600 {
     color: var(--ds-link) !important;
   }
+  html:not(.dark) .text-blue-500:hover,
   html:not(.dark) .text-blue-600:hover {
     color: var(--ds-link-hover) !important;
+  }
+  html.dark .text-blue-500,
+  html.dark .text-blue-600 {
+    color: var(--ds-link);
+  }
+  html.dark .text-blue-500:hover,
+  html.dark .text-blue-600:hover {
+    color: var(--ds-link-hover);
+  }
+
+  /* Harmonize upstream Switch toggles (checked:bg-blue-700) with DemoStrike Strike Orange accent */
+  input[type='checkbox'][class*='checked:bg-blue-700']:checked {
+    background-color: var(--ds-accent) !important;
+  }
+
+  /* Scale virtualized tables to 100% of desktop container width (eliminates dead right-hand void)
+     and add 4px spacing between right-aligned column headers and sort arrows. */
+  table[role='presentation'] {
+    min-width: 100%;
+  }
+  table[role='presentation'] th > div {
+    gap: 4px;
   }
 
   /* Restore natural text selection on data readouts, tables, and prose */
@@ -551,6 +576,58 @@ html.dark {
 .ds-mono {
   font-family: var(--ds-font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+.ds-settings-tab {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--ds-text-muted);
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.ds-settings-tab:hover {
+  background-color: var(--ds-bg-hover);
+  color: var(--ds-text-primary);
+}
+
+.ds-settings-tab-active {
+  background-color: var(--ds-accent-soft);
+  border-color: var(--ds-accent-border);
+  color: var(--ds-accent-text);
+  font-weight: 600;
+}
+
+.ds-show-compact {
+  display: none;
+}
+
+@media (max-width: 960px) {
+  .ds-matches-bar .ds-btn-strike,
+  .ds-matches-bar .ds-btn-secondary,
+  .ds-matches-bar .ds-btn-ghost {
+    padding: 5px 8px;
+    font-size: 12px;
+  }
+  .ds-matches-bar .ds-matches-search {
+    width: 132px;
+    padding: 4px 8px;
+    font-size: 12px;
+  }
+  .ds-matches-bar .ds-hide-compact {
+    display: none;
+  }
+  .ds-matches-bar .ds-show-compact {
+    display: inline;
+  }
 }
 
 .ds-selected-row {

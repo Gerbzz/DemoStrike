@@ -4,7 +4,7 @@ import { Content } from 'csdm/ui/components/content';
 import { Table } from 'csdm/ui/components/table/table';
 import { useTable } from 'csdm/ui/components/table/use-table';
 import type { Column } from 'csdm/ui/components/table/table-types';
-import { useSourceMatch } from './match-loader';
+import { useOptionalResolvedMatch, useSourceMatch } from './match-loader';
 import type { MatchDetail } from './match-data';
 
 type RecordedPlayer = MatchDetail['players'][number];
@@ -32,7 +32,7 @@ const columns: Column<PlayerRow>[] = [
       </Link>
     ),
   },
-  { id: 'team', accessor: 'team', headerText: 'Team', headerTooltip: 'Observed Team A/B assignment', width: 100 },
+  { id: 'team', accessor: 'team', headerText: 'Team', headerTooltip: 'Observed team assignment', width: 150 },
   { id: 'steamid', accessor: 'steamid', headerText: 'Steam ID', headerTooltip: 'Recorded Steam ID', width: 230 },
   { id: 'kills', accessor: 'kills', headerText: 'K', headerTooltip: 'Observed enemy kills', width: 110, textAlign: 'right' },
   { id: 'assists', accessor: 'assists', headerText: 'A', headerTooltip: 'Observed enemy assists', width: 110, textAlign: 'right' },
@@ -40,11 +40,13 @@ const columns: Column<PlayerRow>[] = [
   { id: 'damage', accessor: 'damage', headerText: 'DMG', headerTooltip: 'Effective enemy health damage', width: 140, textAlign: 'right' },
 ];
 
-function playerRow(player: RecordedPlayer): PlayerRow {
+function playerRow(player: RecordedPlayer, teamAName: string, teamBName: string): PlayerRow {
+  const stable = player.combat?.stableTeam;
+  const teamLabel = stable === 'A' ? teamAName : stable === 'B' ? teamBName : '—';
   return {
     steamid: player.steamid,
     name: player.name,
-    team: player.combat?.stableTeam ?? '—',
+    team: teamLabel,
     kills: player.combat?.enemyKills ?? '—',
     assists: player.combat?.enemyAssists ?? '—',
     deaths: player.combat?.deaths ?? '—',
@@ -54,9 +56,12 @@ function playerRow(player: RecordedPlayer): PlayerRow {
 
 export function MatchPlayers() {
   const { players, fullCombatCoverage } = useSourceMatch();
+  const resolved = useOptionalResolvedMatch();
+  const teamAName = resolved?.csdmMatch.teamA.name || 'Team A';
+  const teamBName = resolved?.csdmMatch.teamB.name || 'Team B';
   const { steamId } = useParams();
   const selected = steamId === undefined ? null : players.find((player) => player.steamid === steamId);
-  const rows = useMemo(() => players.map(playerRow), [players]);
+  const rows = useMemo(() => players.map((p) => playerRow(p, teamAName, teamBName)), [players, teamAName, teamBName]);
   const table = useTable<PlayerRow>({
     columns,
     data: rows,

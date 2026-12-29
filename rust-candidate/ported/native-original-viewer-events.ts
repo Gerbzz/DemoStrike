@@ -107,7 +107,7 @@ type BombTimeline = {
 
 // Rust selects unique observed events from the ordered native stream.
 // Source 2 site IDs are not mapped to A/B without a verified bombsite contract;
-// the original timeline displays '?' rather than a guess.
+// display a clear 'C4' plant badge rather than an alarming '?' glyph.
 export function observedBombTimeline(meta: ViewerRoundMeta, checksum: string): BombTimeline {
   const result: BombTimeline = {
     bombPlanted: null, bombExploded: null, bombDefused: null,
@@ -119,7 +119,7 @@ export function observedBombTimeline(meta: ViewerRoundMeta, checksum: string): B
   if (!plant || plant.x === null || plant.y === null || plant.z === null) return result;
   const base = {
     matchChecksum: checksum, roundNumber: meta.roundNumber, frame: Number.NaN,
-    site: '?', planterSteamId: plant.actorSteamid ?? '',
+    site: 'C4', planterSteamId: plant.actorSteamid ?? '',
     planterName: plant.actorName ?? 'unknown player',
     isPlanterControllingBot: undefined as unknown as boolean,
     x: plant.x, y: plant.y, z: plant.z,

@@ -1,6 +1,6 @@
 import React from 'react';
 import { ActionBar } from 'csdm/ui/components/action-bar';
-import { PlayerFilterDropdown } from '../upstream/cs-demo-manager/src/ui/player/player-filter-dropdown';
+import { PlayerFilterDropdown } from './player-filter-dropdown';
 import { PlayerSteamLink } from '../upstream/cs-demo-manager/src/ui/player/player-steam-link';
 import { useUnsafePlayer } from '../upstream/cs-demo-manager/src/ui/player/use-unsafe-player';
 

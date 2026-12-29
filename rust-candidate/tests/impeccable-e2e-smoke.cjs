@@ -406,6 +406,8 @@ async function auditContrastInPage(page, themeName) {
       { label: 'secondary-btn', sel: '.ds-btn-secondary', min: 4.5 },
       { label: 'surface-heading', sel: '.ds-surface h1, .ds-surface h2, .ds-surface h3', min: 4.5 },
       { label: 'nav-item', sel: '.ds-nav-item', min: 4.5 },
+      { label: 'settings-tab-inactive', sel: '.ds-settings-tab:not(.ds-settings-tab-active)', min: 4.5 },
+      { label: 'settings-tab-active', sel: '.ds-settings-tab-active', min: 4.5 },
       { label: 'ds-link', sel: '.ds-link', min: 4.5 },
     ];
     for (const item of selectors) {
@@ -500,7 +502,9 @@ async function main() {
 
     page.on('pageerror', (err) => pageErrors.push(err.message));
     page.on('requestfailed', (req) => {
-      console.error('REQUEST_FAILED:', req.url(), req.failure()?.errorText);
+      const errText = req.failure()?.errorText || '';
+      if (errText === 'net::ERR_ABORTED') return;
+      console.error('REQUEST_FAILED:', req.url(), errText);
     });
     page.on('console', (msg) => {
       if (msg.type() === 'error') {
@@ -613,6 +617,11 @@ async function main() {
       assert.ok(c.pass, `Light theme WCAG AA contrast failure on ${c.label}: ${c.ratio}:1 (${c.fg} on ${c.bg})`);
     }
     console.log('CONTRAST_LIGHT', JSON.stringify(lightAudit.checks));
+    assert.ok(lightAudit.checks.some((c) => c.label === 'settings-tab-inactive' && c.pass), 'Light mode inactive Settings tab must pass WCAG AA >= 4.5:1');
+    // Test Reset tables button in Settings -> Appearance & UI (zero error toasts, inline confirmation!)
+    await page.getByRole('button', { name: 'Reset tables' }).click();
+    await page.getByText('Tables reset to defaults').waitFor({ timeout: 5000 });
+    assert.equal(await page.getByText('An error occurred').count(), 0, 'Reset tables triggered an error toast');
     await page.screenshot({ path: path.join(screenshotsDir, '07-settings-light-theme.png'), animations: 'disabled' });
     // Switch back to Dark Studio
     await themeTrigger.click();
@@ -664,6 +673,18 @@ async function main() {
     await page.screenshot({ path: path.join(screenshotsDir, '03-match-overview.png'), animations: 'disabled' });
     fs.copyFileSync(path.join(screenshotsDir, '03-match-overview.png'), path.join(docsAssetsDir, 'demostrike-match-overview.png'));
 
+    // Light Studio Match Overview fidelity & contrast check (proves end-to-end Light Studio outside Settings)
+    await page.evaluate(() => { document.documentElement.className = ''; });
+    await sleep(200);
+    const overviewLightAudit = await auditContrastInPage(page, 'light');
+    for (const c of overviewLightAudit.checks) {
+      assert.ok(c.pass, `Match Overview Light theme contrast failure on ${c.label}: ${c.ratio}:1 (${c.fg} on ${c.bg})`);
+    }
+    console.log('CONTRAST_OVERVIEW_LIGHT', JSON.stringify(overviewLightAudit.checks));
+    await page.screenshot({ path: path.join(screenshotsDir, '11-match-overview-light.png'), animations: 'disabled' });
+    await page.evaluate(() => { document.documentElement.className = 'dark'; });
+    await sleep(200);
+
     // 6. FULL 10-TAB MATCH ANALYTICS E2E
     // Rounds
     await page.getByRole('link', { name: 'Rounds', exact: true }).click();
@@ -673,10 +694,12 @@ async function main() {
     await page.screenshot({ path: path.join(screenshotsDir, '04-match-rounds.png'), animations: 'disabled' });
     fs.copyFileSync(path.join(screenshotsDir, '04-match-rounds.png'), path.join(docsAssetsDir, 'demostrike-rounds-view.png'));
 
-    // Players
+    // Players (assert resolved real team names instead of raw 'A'/'B'!)
     await page.getByRole('link', { name: 'Players', exact: true }).click();
     await page.getByRole('heading', { name: 'Recorded players' }).waitFor({ timeout: 10000 });
     await page.getByRole('link', { name: 'ZywOo' }).waitFor({ timeout: 10000 });
+    await page.getByText('Team Vitality').first().waitFor({ timeout: 5000 });
+    await page.getByText('Team Spirit').first().waitFor({ timeout: 5000 });
     await page.screenshot({ path: path.join(docsAssetsDir, 'demostrike-players-view.png'), animations: 'disabled' });
 
     // Heatmap + local 1024x1024 PNG upload
@@ -700,7 +723,7 @@ async function main() {
     await page.getByLabel('Choose local radar PNG').setInputFiles(radarPngPath);
     await page.locator('svg[aria-label="Opening duels map"] image').waitFor({ timeout: 10000 });
 
-    // Economy (assert zero horizontal label clipping!)
+    // Economy (assert zero horizontal label clipping AND positive '+$' advantage sign!)
     await page.getByRole('link', { name: 'Economy', exact: true }).click();
     await page.getByRole('heading', { name: 'Match economy' }).waitFor({ timeout: 10000 });
     const ecoOverflow = await page.evaluate(() => {
@@ -708,6 +731,9 @@ async function main() {
       return spans.filter((el) => el.textContent?.includes('·') && el.scrollWidth > el.clientWidth + 2).length;
     });
     assert.equal(ecoOverflow, 0, 'Economy side/buy-tier labels are still clipped');
+    const ecoSectionText = await page.locator('section[aria-label="Round equipment values"]').innerText();
+    assert.ok(!ecoSectionText.includes('-$'), `Economy advantage still shows backwards negative sign: ${ecoSectionText}`);
+    assert.ok(ecoSectionText.includes('+$13,900 Team Spirit'), 'Economy advantage should show +$13,900 Team Spirit');
     await page.screenshot({ path: path.join(screenshotsDir, '05-match-economy.png'), animations: 'disabled' });
 
     // Utility
@@ -763,22 +789,35 @@ async function main() {
     await page.getByRole('button', { name: 'Favorited', exact: true }).waitFor({ timeout: 10000 });
     await page.getByText('a-exec').waitFor({ timeout: 10000 });
 
-    // 8. 2D VIEWER + REAL DISPLAY SETTINGS PERSISTENCE
+    // 8. 2D VIEWER + REAL DISPLAY SETTINGS PERSISTENCE + ZERO DEAD OVERLAY CONTROLS
     await page.getByRole('link', { name: '2D Viewer', exact: true }).click();
     await page.getByRole('heading', { name: '2D Viewer - Round 1' }).waitFor({ timeout: 15000 });
     await page.locator('[data-original-csdm-viewer="true"] canvas').first().waitFor({ timeout: 15000 });
     await page.getByLabel('Choose local radar PNG').setInputFiles(radarPngPath);
     await sleep(300);
-    // Open 2D Viewer Settings popover, toggle "Player names", and assert persistence across reload!
-    const viewerSettingsBtn = page.locator('[data-original-csdm-viewer="true"] button').filter({ has: page.locator('svg') }).nth(-2);
+    // Verify bomb plant timeline badge uses 'C4' (not alarming '?')
+    assert.equal(await page.locator('[data-original-csdm-viewer="true"]').getByText('C4', { exact: true }).count() > 0, true, '2D Viewer bomb timeline should display C4 badge');
+    // Open 2D Viewer Settings popover, verify ONLY working toggles exist, toggle "Player names", and assert persistence!
+    const viewerSettingsBtn = page.getByRole('button', { name: '2D Viewer display settings' });
     await viewerSettingsBtn.hover();
     await page.locator('#viewer-show-player-names').waitFor({ timeout: 5000 });
+    assert.equal(await page.getByText('C4 blast zones once the bomb is planted').count(), 0, 'Dead C4 blast zones toggle must be removed');
+    assert.equal(await page.getByText('Chickens', { exact: true }).count(), 0, 'Dead Chickens toggle must be removed');
+    assert.equal(await page.getByText('Shots', { exact: true }).count(), 0, 'Dead Shots toggle must be removed');
     const beforeChecked = await page.locator('#viewer-show-player-names').isChecked();
     await page.locator('#viewer-show-player-names').click();
     await sleep(200);
     const savedViewerSettings = await page.evaluate(() => JSON.parse(localStorage.getItem('demostrike-viewer2d-settings') || '{}'));
     assert.equal(savedViewerSettings.showPlayerNames, !beforeChecked, '2D Viewer display setting did not persist to localStorage');
     await page.screenshot({ path: path.join(screenshotsDir, '08-viewer-2d.png'), animations: 'disabled' });
+    // Dismiss hover popover before clicking the playback-bar keyboard shortcuts button
+    await page.mouse.move(10, 10);
+    await sleep(450);
+    // Verify playback bar keyboard-shortcuts button opens DemoStrike ShortcutsDialog (not external CSDM docs)
+    await page.getByRole('button', { name: '2D Viewer keyboard shortcuts' }).click();
+    await page.getByRole('dialog', { name: 'Keyboard shortcuts' }).waitFor({ timeout: 5000 });
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog', { name: 'Keyboard shortcuts' }).waitFor({ state: 'detached', timeout: 5000 });
     // Reload and confirm persisted state survived
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.locator('[data-original-csdm-viewer="true"] canvas').first().waitFor({ timeout: 15000 });
@@ -790,11 +829,19 @@ async function main() {
     await page.getByRole('heading', { name: 'Chat messages', exact: true }).waitFor({ timeout: 10000 });
     assert.equal(await page.getByText('Tier-1 native demo imports').count(), 0, 'Dev jargon must be removed from Chat');
 
-    // 9. CAPTURE QUEUE + HUMAN-READABLE THROWS + FILMSTRIKE IPC SCHEMA CHECK
+    // 9. CAPTURE QUEUE + UNIFIED SINGLE TABLE + HUMAN COPY + FILMSTRIKE IPC SCHEMA CHECK
     await page.locator('nav[aria-label="Primary navigation"] a[href="#/videos"]').click();
     await page.getByRole('heading', { name: 'Capture queue' }).waitFor({ timeout: 10000 });
     await page.getByText(/de_mirage · R1/).first().waitFor({ timeout: 10000 });
+    assert.equal(await page.getByText('#1', { exact: true }).count(), 1, 'Job #1 must appear once in unified Capture jobs table (no duplicate stacked tables)');
     assert.equal(await page.getByRole('button', { name: 'Browse project' }).count(), 1, 'Missing Browse project picker');
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[data-preflight-state]');
+      return !el || el.getAttribute('data-preflight-state') !== 'checking';
+    }, null, { timeout: 8000 }).catch(() => {});
+    const captureText = await page.locator('main, #root').first().innerText();
+    assert.ok(!captureText.includes('current_live'), 'Raw snake_case current_live should be formatted as Live CS2');
+    assert.ok(!captureText.includes('cs2_gdigrab_fallback'), 'Raw snake_case cs2_gdigrab_fallback should be formatted as Single-POV GDI Capture');
     // Verify assemble_and_open_filmstrike IPC contract passes Rust serde with matchId & eventId
     const ipcCheck = await page.evaluate(async (db) => {
       try {
@@ -807,19 +854,17 @@ async function main() {
       }
     }, dbPath);
     assert.ok(!ipcCheck.includes('missing field'), `assemble_and_open_filmstrike failed serde field check: ${ipcCheck}`);
-    await page.waitForFunction(() => {
-      const el = document.querySelector('[data-preflight-state]');
-      return !el || el.getAttribute('data-preflight-state') !== 'checking';
-    }, null, { timeout: 8000 }).catch(() => {});
     await page.screenshot({ path: path.join(screenshotsDir, '09-capture-queue.png'), animations: 'disabled' });
 
-    // 10. PLAYER PROFILE: NO DEAD RANK/AIM TABS + REAL SQLITE COMMENT PERSISTENCE
+    // 10. PLAYERS + PLAYER PROFILE: ZERO DEAD BANS/TAGS/RANK/MATCHES ACTIONS + SQLITE COMMENT PERSISTENCE
     await page.locator('nav[aria-label="Primary navigation"] a[href="#/players"]').click();
     await page.getByText('ZywOo').first().waitFor({ timeout: 15000 });
+    assert.equal(await page.getByText(/VAC banned/i).count(), 0, 'Offline-irrelevant VAC ban status bar indicator must be removed');
     await page.getByRole('row').filter({ hasText: 'ZywOo' }).first().dblclick();
     await page.getByRole('link', { name: 'Overview', exact: true }).waitFor({ timeout: 15000 });
     assert.equal(await page.getByRole('link', { name: 'Rank', exact: true }).count(), 0, 'Dead Player Rank tab must be removed');
     assert.equal(await page.getByRole('link', { name: 'Aim', exact: true }).count(), 0, 'Dead Player Aim tab must be removed');
+    assert.equal(await page.getByText('Premier rank').count(), 0, 'Synthetic Premier rank MatchmakingPanel must be removed');
     const commentBox = page.locator('[contenteditable="true"]').first();
     await commentBox.scrollIntoViewIfNeeded();
     await commentBox.waitFor({ timeout: 10000 });
@@ -835,10 +880,24 @@ async function main() {
     await reloadedComment.waitFor({ timeout: 15000 });
     const savedCommentText = (await reloadedComment.innerText()).trim();
     assert.ok(savedCommentText.includes('Impeccable E2E verified note'), `Player comment did not persist in SQLite: got "${savedCommentText}"`);
+    // Verify Player -> Matches context menu has ONLY working offline actions (zero dead Watch/Delete/Rename)
+    await page.getByRole('link', { name: 'Matches', exact: true }).last().click();
+    const playerMatchRow = page.getByRole('row').filter({ hasText: 'de_mirage' }).first();
+    await playerMatchRow.waitFor({ timeout: 10000 });
+    await playerMatchRow.click({ button: 'right' });
+    await page.getByText('Open match', { exact: true }).waitFor({ timeout: 5000 });
+    assert.equal(await page.getByText('Delete', { exact: true }).count(), 0, 'Unported Delete must be removed from Player Matches context menu');
+    assert.equal(await page.getByText('Watch', { exact: true }).count(), 0, 'Unported Watch must be removed from Player Matches context menu');
+    await page.keyboard.press('Escape');
 
     // 11. COMPACT MINIMUM VIEWPORT CHECK (880x600)
     await page.locator('nav[aria-label="Primary navigation"] a[href="#/matches"]').click();
-    await page.getByText('vitality-vs-spirit-mirage-m1.dem').waitFor({ timeout: 15000 });
+    await page.getByRole('button', { name: 'Import demo' }).waitFor({ timeout: 15000 });
+    await page.getByText('vitality-vs-spirit-mirage-m1.dem', { exact: true }).first().waitFor({ timeout: 15000 });
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[data-preflight-state]');
+      return !el || el.getAttribute('data-preflight-state') !== 'checking';
+    }, null, { timeout: 8000 }).catch(() => {});
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 880, height: 600, deviceScaleFactor: 1, mobile: false });
     await sleep(300);

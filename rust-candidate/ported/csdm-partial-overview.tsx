@@ -2,7 +2,6 @@ import React, { useMemo } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { Game } from 'csdm/common/types/counter-strike';
 import { Content } from 'csdm/ui/components/content';
-import { TeamScore } from 'csdm/ui/components/match/team-score';
 import { Table } from 'csdm/ui/components/table/table';
 import { useTable } from 'csdm/ui/components/table/use-table';
 import type { Column } from 'csdm/ui/components/table/table-types';
@@ -59,9 +58,19 @@ function MatchInformation({ summary }: { summary: MatchSummary }) {
         </div>
         <div>
           <p className="text-caption font-semibold uppercase tracking-wide text-gray-600">Rounds won by side</p>
-          <div className="mt-4 flex flex-wrap gap-x-20 gap-y-4">
-            <TeamScore teamName="CT" teamScore={summary.scoreCt} scoreOppositeTeam={summary.scoreT} />
-            <TeamScore teamName="T" teamScore={summary.scoreT} scoreOppositeTeam={summary.scoreCt} />
+          <div className="mt-4 flex flex-wrap items-baseline gap-x-20 gap-y-4">
+            <div className="flex items-baseline gap-6" aria-label={`CT: ${summary.scoreCt}`}>
+              <span className="text-title font-bold tabular-nums" style={{ color: 'var(--color-ct)' }}>
+                {summary.scoreCt}
+              </span>
+              <span className="text-body-strong text-gray-800">CT</span>
+            </div>
+            <div className="flex items-baseline gap-6" aria-label={`T: ${summary.scoreT}`}>
+              <span className="text-title font-bold tabular-nums" style={{ color: 'var(--color-terro)' }}>
+                {summary.scoreT}
+              </span>
+              <span className="text-body-strong text-gray-800">T</span>
+            </div>
           </div>
         </div>
       </div>
@@ -182,24 +191,30 @@ function RoundsTimeline({ rounds }: { rounds: RecordedRound[] }) {
       {rounds.length === 0 ? (
         <p className="mt-8 text-gray-700" role="status">No rounds were recorded for this match.</p>
       ) : (
-        <div className="mt-12 flex gap-x-4 overflow-x-auto pb-4">
+        <div className="mt-12 flex gap-x-6 overflow-x-auto pb-4">
           {rounds.map((round) => {
             const winner = round.winner === 'CT' || round.winner === 'T' ? round.winner : null;
+            const tileStyle: React.CSSProperties = winner === 'CT'
+              ? { backgroundColor: 'rgba(96, 165, 250, 0.12)', borderColor: 'rgba(96, 165, 250, 0.35)' }
+              : winner === 'T'
+                ? { backgroundColor: 'rgba(245, 158, 11, 0.12)', borderColor: 'rgba(245, 158, 11, 0.35)' }
+                : {};
+            const dotColor = winner === 'CT' ? 'var(--color-ct)' : winner === 'T' ? 'var(--color-terro)' : 'var(--gray-500)';
             return (
               <Link
                 key={round.roundNumber}
                 to={`rounds/${round.roundNumber}`}
-                className="flex min-w-[34px] flex-1 flex-col gap-y-4 rounded-4 border border-gray-300 bg-gray-75 p-4 text-center no-underline transition-colors hover:border-gray-400 hover:bg-gray-200"
+                className="flex min-w-[44px] flex-1 items-center justify-center gap-6 rounded-6 border border-gray-300 bg-gray-75 px-8 py-6 text-center no-underline transition-colors hover:border-gray-400 hover:bg-gray-200"
+                style={tileStyle}
                 title={`Round ${round.roundNumber}: ${winner ?? 'winner not recorded'}`}
                 aria-label={`Round ${round.roundNumber}, ${winner ? `${winner} win` : 'winner not recorded'}`}
               >
                 <span
-                  className="h-[4px] w-full rounded-full"
-                  style={{
-                    backgroundColor: winner === 'CT' ? 'var(--color-ct)' : winner === 'T' ? 'var(--color-terro)' : 'var(--gray-500)',
-                  }}
+                  aria-hidden="true"
+                  className="inline-block size-8 shrink-0 rounded-full"
+                  style={{ backgroundColor: dotColor }}
                 />
-                <span className="ds-mono text-caption text-gray-800">{round.roundNumber}</span>
+                <span className="ds-mono text-caption font-semibold tabular-nums text-gray-900">{round.roundNumber}</span>
               </Link>
             );
           })}
