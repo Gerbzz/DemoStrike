@@ -34,6 +34,10 @@ const screenshotsDir = path.join(repoRoot, 'docs', 'screenshots');
 const docsAssetsDir = path.join(repoRoot, 'docs', 'assets');
 const cdpUrl = 'http://127.0.0.1:19375';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function waitForPendingIpc(page) {
+  await page.waitForFunction(() => (window.__dsPendingRequests || 0) === 0, null, { timeout: 10000 }).catch(() => {});
+  await sleep(120);
+}
 
 const appPath = process.env.DEMOSTRIKE_SMOKE_EXE
   || (process.env.CARGO_TARGET_DIR
@@ -505,7 +509,7 @@ async function main() {
     page.on('requestfailed', (req) => {
       const errText = req.failure()?.errorText || '';
       if (errText === 'net::ERR_ABORTED') return;
-      console.error('REQUEST_FAILED:', req.url(), errText);
+      console.error('REQUEST_FAILED:', req.url(), errText, req.postData()?.slice(0, 160) || '');
     });
     page.on('console', (msg) => {
       if (msg.type() === 'error') {
@@ -849,6 +853,7 @@ async function main() {
     await page.screenshot({ path: path.join(screenshotsDir, '06-grenade-finder.png'), animations: 'disabled' });
 
     // Reload and confirm Favorite + Tag persisted in SQLite!
+    await waitForPendingIpc(page);
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: 'Grenade finder' }).waitFor({ timeout: 15000 });
     await page.getByRole('button', { name: 'Favorited', exact: true }).waitFor({ timeout: 10000 });
@@ -882,15 +887,24 @@ async function main() {
     const savedViewerSettings = await page.evaluate(() => JSON.parse(localStorage.getItem('demostrike-viewer2d-settings') || '{}'));
     assert.equal(savedViewerSettings.showPlayerNames, !beforeChecked, '2D Viewer display setting did not persist to localStorage');
     await page.screenshot({ path: path.join(screenshotsDir, '08-viewer-2d.png'), animations: 'disabled' });
-    // Dismiss hover popover before clicking the playback-bar keyboard shortcuts button
+    // Dismiss hover popover before checking Drawing swatch & keyboard shortcuts
     await page.mouse.move(10, 10);
     await sleep(450);
+    // Verify 2D Viewer drawing popover highlights PWDS Strike Orange (#f97316) swatch immediately on open
+    const drawingBtn = page.getByRole('button', { name: 'Toggle drawing tools' });
+    await drawingBtn.hover();
+    const strikeSwatch = page.locator('[data-drawing-swatch="#f97316"]');
+    await strikeSwatch.waitFor({ timeout: 5000 });
+    assert.equal(await strikeSwatch.getAttribute('aria-pressed'), 'true', '2D Viewer default drawing swatch must be PWDS Strike Orange (#f97316)');
+    await page.mouse.move(10, 10);
+    await sleep(400);
     // Verify playback bar keyboard-shortcuts button opens DemoStrike ShortcutsDialog (not external CSDM docs)
     await page.getByRole('button', { name: '2D Viewer keyboard shortcuts' }).click();
     await page.getByRole('dialog', { name: 'Keyboard shortcuts' }).waitFor({ timeout: 5000 });
     await page.keyboard.press('Escape');
     await page.getByRole('dialog', { name: 'Keyboard shortcuts' }).waitFor({ state: 'detached', timeout: 5000 });
     // Reload and confirm persisted state survived
+    await waitForPendingIpc(page);
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.locator('[data-original-csdm-viewer="true"] canvas').first().waitFor({ timeout: 15000 });
     const afterReloadSettings = await page.evaluate(() => JSON.parse(localStorage.getItem('demostrike-viewer2d-settings') || '{}'));
@@ -959,9 +973,12 @@ async function main() {
     await commentBox.click();
     await page.keyboard.press('Control+A');
     await page.keyboard.type('Impeccable E2E verified note');
-    // Blur Milkdown ProseMirror editor to trigger update-player-comment SQLite write
+    // Blur Milkdown ProseMirror editor to trigger update-player-comment SQLite write and await IPC completion
+    const commentSaveDone = page.waitForResponse((res) => res.url().includes('/csdm_request'), { timeout: 10000 });
+    await commentBox.evaluate((el) => el.blur());
     await page.getByText('ZywOo').first().click();
-    await sleep(700);
+    await commentSaveDone;
+    await waitForPendingIpc(page);
     await page.reload({ waitUntil: 'domcontentloaded' });
     const reloadedComment = page.locator('[contenteditable="true"]').first();
     await reloadedComment.scrollIntoViewIfNeeded();
@@ -969,12 +986,40 @@ async function main() {
     const savedCommentText = (await reloadedComment.innerText()).trim();
     assert.ok(savedCommentText.includes('Impeccable E2E verified note'), `Player comment did not persist in SQLite: got "${savedCommentText}"`);
 
-    // Player -> Graphs: verify NO empty Competitive/Premier rank pie charts
+    // Player -> Graphs: verify NO empty Competitive/Premier rank pie charts,
+    // verify all 5 ECharts canvases render PWDS Strike Orange (#F97316) with ZERO purple (#6767ec),
+    // and capture fresh docs/screenshots/16-player-graphs.png!
     await page.getByRole('link', { name: 'Graphs', exact: true }).click();
-    await sleep(400);
+    await page.waitForFunction(() => document.querySelectorAll('canvas').length >= 5, null, { timeout: 10000 });
+    await sleep(500);
     const chartsText = await page.locator('#root').innerText();
     assert.ok(!chartsText.includes('Competitive rank'), 'Empty Competitive rank chart must be removed from Player Graphs');
     assert.ok(!chartsText.includes('Premier rank'), 'Empty Premier rank chart must be removed from Player Graphs');
+    const chartColorAudit = await page.evaluate(() => {
+      const canvases = [...document.querySelectorAll('canvas')];
+      let orangePixels = 0;
+      let purplePixels = 0;
+      for (const canvas of canvases) {
+        const ctx = canvas.getContext('2d');
+        if (!ctx || canvas.width === 0 || canvas.height === 0) continue;
+        const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        for (let i = 0; i < data.length; i += 4) {
+          const r = data[i];
+          const g = data[i + 1];
+          const b = data[i + 2];
+          const a = data[i + 3];
+          if (a < 80) continue;
+          if (r >= 215 && g >= 85 && g <= 155 && b <= 55) orangePixels += 1;
+          if (r >= 80 && r <= 135 && g >= 80 && g <= 135 && b >= 200) purplePixels += 1;
+        }
+      }
+      return { canvasCount: canvases.length, orangePixels, purplePixels };
+    });
+    assert.ok(chartColorAudit.canvasCount >= 5, `Expected >= 5 Player Graphs canvases, got ${chartColorAudit.canvasCount}`);
+    assert.ok(chartColorAudit.orangePixels > 50, `Player Graphs must render PWDS Strike Orange (#F97316) series, got ${JSON.stringify(chartColorAudit)}`);
+    assert.equal(chartColorAudit.purplePixels, 0, `Player Graphs must contain ZERO upstream purple (#6767ec) pixels, got ${JSON.stringify(chartColorAudit)}`);
+    console.log('PLAYER_GRAPHS_COLORS', JSON.stringify(chartColorAudit));
+    await page.screenshot({ path: path.join(screenshotsDir, '16-player-graphs.png'), animations: 'disabled' });
 
     // Player -> Maps: verify crisp map thumbnails with zero file:// URLs
     await page.getByRole('link', { name: 'Maps', exact: true }).click();
@@ -1065,8 +1110,12 @@ async function main() {
     await page.locator('#radar-canvas').waitFor({ timeout: 15000 });
     const teamPlayerSearch = page.getByPlaceholder('Nickname or SteamID');
     await teamPlayerSearch.waitFor({ timeout: 10000 });
+    const searchPlayersDone = page.waitForResponse((res) => res.url().includes('/csdm_request'), { timeout: 10000 });
     await teamPlayerSearch.fill('ZywOo');
+    await searchPlayersDone;
     await page.getByText('ZywOo').first().waitFor({ timeout: 10000 });
+    await teamPlayerSearch.press('Escape');
+    await waitForPendingIpc(page);
     assert.equal(await page.getByText('An error occurred').count(), 0, 'Team Heatmap search-players triggered an error toast');
     await page.getByRole('button', { name: 'Export', exact: true }).click();
     const exportedTeamHeatmapEl = page.locator('[data-exported-heatmap-path]').first();
@@ -1082,6 +1131,7 @@ async function main() {
     await page.getByText('No data points were found for the current filters.').waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('button', { name: 'Export', exact: true }).isDisabled(), true, 'Team Heatmap Export must be disabled on 0 points');
     assert.equal(await page.getByRole('button', { name: 'Save as...', exact: true }).isDisabled(), true, 'Team Heatmap Save as... must be disabled on 0 points');
+    await waitForPendingIpc(page);
 
     // Team -> Performance: verify side, economy, and bomb charts render cleanly with zero console errors
     await page.getByRole('link', { name: 'Performance', exact: true }).click();

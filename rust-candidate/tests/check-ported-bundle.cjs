@@ -38,6 +38,8 @@ assert.ok(rendererBundle.includes('Your local SQLite match library will not be a
 assert.ok(rendererBundle.includes('Player combat summary') && rendererBundle.includes('Team combat summary'), 'Ported structured Player/Team Overview views were not included');
 assert.ok(!rendererBundle.includes('rename-match') && !rendererBundle.includes('update-demo-location'), 'Upstream MatchContextMenu dead actions remained in renderer bundle');
 assert.ok(!rendererBundle.includes('Deaths while inspecting') && !rendererBundle.includes('deathWhileInspectingWeaponCount'), 'Hardcoded-zero Weapon inspections panel remained in renderer bundle');
+assert.ok(!rendererBundle.toLowerCase().includes('#6767ec'), 'Upstream indigo/purple #6767ec chart accent remained in compiled renderer bundle');
+assert.ok(rendererBundle.includes('data-drawing-swatch'), 'Ported Strike Orange 2D Viewer drawing button was not included');
 assert.ok(styles.includes('.gap-x-8'), 'Original UI spacing classes were not generated');
 
 // Trap T-43: verify every ported module swap in vite.config.mjs matched and was

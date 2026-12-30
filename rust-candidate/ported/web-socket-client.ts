@@ -5,10 +5,33 @@ import { libraryPathKey } from './match-data';
 
 type Listener = (payload: unknown) => void;
 
+let isPageUnloading = false;
+if (typeof window !== 'undefined') {
+  const markUnloading = () => {
+    isPageUnloading = true;
+  };
+  window.addEventListener('beforeunload', markUnloading);
+  window.addEventListener('pagehide', markUnloading);
+}
+
+const lastSavedPlayerComment = new Map<string, string>();
+
+function trackPendingRequest(delta: number) {
+  if (typeof window === 'undefined') return;
+  const win = window as unknown as { __dsPendingRequests?: number };
+  win.__dsPendingRequests = Math.max(0, (win.__dsPendingRequests ?? 0) + delta);
+}
+
 function invoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
+  if (isPageUnloading) {
+    return Promise.resolve(undefined as T);
+  }
   const native = (window as any).__TAURI_INTERNALS__;
   if (!native?.invoke) return Promise.reject(new Error('This renderer requires the DemoStrike Tauri host.'));
-  return native.invoke(command, args);
+  trackPendingRequest(1);
+  return Promise.resolve(native.invoke(command, args)).finally(() => {
+    trackPendingRequest(-1);
+  });
 }
 
 function activeLibraryPath(): string | null {
@@ -98,6 +121,18 @@ export class WebSocketClient {
         return invoke('csdm_request', { name: 'write-base64-file', payload: message.payload ?? {}, libraryPath });
       case 'fetch-player-sprays':
         return Promise.resolve([]);
+      case 'update-player-comment': {
+        const p = message.payload as { steamId?: string; comment?: string } | undefined;
+        const steamId = p?.steamId ?? '';
+        const comment = p?.comment ?? '';
+        if (steamId && lastSavedPlayerComment.get(steamId) === comment) {
+          return Promise.resolve({});
+        }
+        return invoke('csdm_request', { name: message.name, payload: message.payload, libraryPath }).then((res) => {
+          if (steamId) lastSavedPlayerComment.set(steamId, comment);
+          return res;
+        });
+      }
       case 'reset-tables-state': {
         try {
           for (const store of [window.localStorage, window.sessionStorage]) {
