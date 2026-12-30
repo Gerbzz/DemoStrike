@@ -10,18 +10,18 @@ const unlisten = () => () => {};
 
 const DEFAULT_AVATAR_SVG = encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
-  + '<rect width="64" height="64" rx="10" fill="#181e2c"/>'
-  + '<circle cx="32" cy="24" r="11" fill="#64748b"/>'
-  + '<path d="M14 54c2-11 10-17 18-17s16 6 18 17" fill="#64748b"/>'
+  + '<rect width="64" height="64" rx="10" fill="#242424"/>'
+  + '<circle cx="32" cy="24" r="11" fill="#8a8a8a"/>'
+  + '<path d="M14 54c2-11 10-17 18-17s16 6 18 17" fill="#8a8a8a"/>'
   + '</svg>',
 );
 const DEFAULT_AVATAR_DATA_URI = `data:image/svg+xml;utf8,${DEFAULT_AVATAR_SVG}`;
 
 const UNKNOWN_IMAGE_SVG = encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 100">'
-  + '<rect width="160" height="100" fill="#151921"/>'
-  + '<rect x="1" y="1" width="158" height="98" fill="none" stroke="#2c3545"/>'
-  + '<text x="80" y="54" text-anchor="middle" fill="#9aa7c0" font-family="sans-serif" font-size="12">No preview</text>'
+  + '<rect width="160" height="100" fill="#181818"/>'
+  + '<rect x="1" y="1" width="158" height="98" fill="none" stroke="#2a2a2a"/>'
+  + '<text x="80" y="54" text-anchor="middle" fill="#b3b3b3" font-family="sans-serif" font-size="12">No preview</text>'
   + '</svg>',
 );
 const UNKNOWN_IMAGE_DATA_URI = `data:image/svg+xml;utf8,${UNKNOWN_IMAGE_SVG}`;
@@ -31,8 +31,8 @@ function rankBadgeDataUri(rank: unknown): string {
   const label = Number.isFinite(num) && num > 0 ? `R${num}` : '—';
   const svg = encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 26">'
-    + '<rect width="64" height="26" rx="4" fill="#1b2230" stroke="#364156"/>'
-    + `<text x="32" y="17" text-anchor="middle" fill="#cbd5e1" font-family="sans-serif" font-size="11" font-weight="600">${label}</text>`
+    + '<rect width="64" height="26" rx="4" fill="#242424" stroke="#333333"/>'
+    + `<text x="32" y="17" text-anchor="middle" fill="#e5e5e5" font-family="sans-serif" font-size="11" font-weight="600">${label}</text>`
     + '</svg>',
   );
   return `data:image/svg+xml;utf8,${svg}`;

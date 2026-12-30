@@ -1,4 +1,4 @@
-/* PWDS 2026 Studio design system for DemoStrike (both Dark Studio & Light Studio pass WCAG AA). */
+/* PWDS Spotify-Dark + Strike Orange design system for DemoStrike (Dark & Light pass WCAG AA). */
 @import '../upstream/cs-demo-manager/src/ui/index.css';
 @source '../upstream/cs-demo-manager/src/ui';
 @source './';
@@ -10,34 +10,34 @@
 }
 
 :root {
-  /* Light Studio tonal scale (high-contrast daylight mode) */
-  --light-gray-50: #f6f7f9;
-  --light-gray-75: #eef1f6;
+  /* Pure Neutral Light tonal scale (R == G == B, high-contrast daylight mode) */
+  --light-gray-50: #f7f7f7;
+  --light-gray-75: #f2f2f2;
   --light-gray-100: #ffffff;
-  --light-gray-200: #e5e9f0;
-  --light-gray-300: #d0d8e4;
-  --light-gray-400: #b2bfd2;
-  --light-gray-500: #5c6b82;
-  --light-gray-600: #4d5b70;
-  --light-gray-700: #3d4a5e;
-  --light-gray-800: #1e293b;
-  --light-gray-900: #0f172a;
+  --light-gray-200: #e5e5e5;
+  --light-gray-300: #d4d4d4;
+  --light-gray-400: #a3a3a3;
+  --light-gray-500: #737373;
+  --light-gray-600: #525252;
+  --light-gray-700: #404040;
+  --light-gray-800: #242424;
+  --light-gray-900: #121212;
 
-  /* Dark Studio warm obsidian-slate tonal scale */
-  --dark-gray-50: #0c0f16;
-  --dark-gray-75: #101520;
-  --dark-gray-100: #141925;
-  --dark-gray-200: #1c2334;
-  --dark-gray-300: #263046;
-  --dark-gray-400: #364461;
-  --dark-gray-500: #8a97b0;
-  --dark-gray-600: #93a1ba;
-  --dark-gray-700: #a8b4cb;
-  --dark-gray-800: #d8e0ee;
-  --dark-gray-900: #f3f6fc;
+  /* Spotify Pure Neutral Matte Charcoal tonal scale (R == G == B, ZERO blue/navy/purple tint) */
+  --dark-gray-50: #121212;
+  --dark-gray-75: #181818;
+  --dark-gray-100: #181818;
+  --dark-gray-200: #282828;
+  --dark-gray-300: #2a2a2a;
+  --dark-gray-400: #333333;
+  --dark-gray-500: #727272;
+  --dark-gray-600: #9a9a9a;
+  --dark-gray-700: #b3b3b3;
+  --dark-gray-800: #e5e5e5;
+  --dark-gray-900: #ffffff;
 
-  /* Strike Orange accent scale */
-  --light-orange-400: #c2410c;
+  /* PWDS Strike Orange accent scale */
+  --light-orange-400: #ea580c;
   --light-orange-500: #c2410c;
   --light-orange-600: #9a3412;
   --light-orange-700: #7c2d12;
@@ -47,7 +47,7 @@
   --dark-orange-600: #ea580c;
   --dark-orange-700: #c2410c;
 
-  /* Semantic blues, greens, reds (all AA-calibrated per theme) */
+  /* Semantic data colors (CT/T, Win/Loss, alerts — AA-calibrated per theme) */
   --light-blue-400: #1d4ed8;
   --light-blue-500: #1d4ed8;
   --light-blue-600: #1e40af;
@@ -83,32 +83,38 @@
   --ds-font-mono: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-/* Light Studio semantic tokens */
+/* Crisp Neutral Light semantic tokens */
 html {
   color-scheme: light;
+  accent-color: var(--ds-accent);
   --color-ct: #1d4ed8;
   --color-terro: #b45309;
-  --overlay-color: rgba(15, 23, 42, 0.45);
+  --overlay-color: rgba(0, 0, 0, 0.45);
 
-  --ds-bg-canvas: #f6f7f9;
-  --ds-bg-rail: #eef1f6;
+  --ds-bg-frame: #ffffff;
+  --ds-bg-stage: #121212;
+  --ds-bg-canvas: #f7f7f7;
+  --ds-bg-rail: #f2f2f2;
   --ds-bg-surface: #ffffff;
-  --ds-bg-panel: #f1f4f9;
+  --ds-bg-panel: #f5f5f5;
   --ds-bg-control: #ffffff;
-  --ds-bg-hover: #e5ebf3;
-  --ds-bg-table-head: #eef2f7;
+  --ds-bg-tile: #f2f2f2;
+  --ds-bg-hover: #e5e5e5;
+  --ds-bg-table-head: #f2f2f2;
   --ds-bg-input: #ffffff;
-  --ds-border: #d0d8e4;
-  --ds-border-strong: #9aa8be;
+  --ds-border: #d4d4d4;
+  --ds-border-strong: #a3a3a3;
 
-  --ds-text-primary: #0f172a;
-  --ds-text-body: #1e293b;
-  --ds-text-muted: #475569;
-  --ds-text-icon: #526075;
+  --ds-text-primary: #121212;
+  --ds-text-body: #242424;
+  --ds-text-muted: #525252;
+  --ds-text-subtle: #737373;
+  --ds-text-icon: #525252;
 
   --ds-accent: #f97316;
   --ds-accent-hover: #ea580c;
-  --ds-accent-ink: #0b0e14;
+  --ds-accent-active: #c2410c;
+  --ds-accent-ink: #000000;
   --ds-accent-text: #9a3412;
   --ds-accent-text-hover: #7c2d12;
   --ds-accent-soft: rgba(249, 115, 22, 0.12);
@@ -130,61 +136,66 @@ html {
   --ds-err-text: #991b1b;
 
   --ds-selection-bg: rgba(249, 115, 22, 0.25);
-  --ds-selection-fg: #0f172a;
-  --ds-shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.06);
-  --ds-shadow-md: 0 8px 24px rgba(15, 23, 42, 0.12);
+  --ds-selection-fg: #121212;
+  --ds-shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.06);
+  --ds-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.12);
 }
 
-/* Dark Studio semantic tokens (default) */
+/* Spotify Matte Neutral Dark + PWDS Strike Orange semantic tokens (default) */
 html.dark {
   color-scheme: dark;
   --color-ct: #60a5fa;
   --color-terro: #f59e0b;
-  --overlay-color: rgba(7, 9, 14, 0.72);
+  --overlay-color: rgba(0, 0, 0, 0.72);
 
-  --ds-bg-canvas: #0c0f16;
-  --ds-bg-rail: #111622;
-  --ds-bg-surface: #141a27;
-  --ds-bg-panel: #101520;
-  --ds-bg-control: #192132;
-  --ds-bg-hover: #212b40;
-  --ds-bg-table-head: #131926;
-  --ds-bg-input: #0e131d;
-  --ds-border: #252f44;
-  --ds-border-strong: #394867;
+  --ds-bg-frame: #000000;
+  --ds-bg-stage: #000000;
+  --ds-bg-canvas: #121212;
+  --ds-bg-rail: #181818;
+  --ds-bg-surface: #181818;
+  --ds-bg-panel: #181818;
+  --ds-bg-control: #242424;
+  --ds-bg-tile: #242424;
+  --ds-bg-hover: #282828;
+  --ds-bg-table-head: #181818;
+  --ds-bg-input: #242424;
+  --ds-border: #2a2a2a;
+  --ds-border-strong: #333333;
 
-  --ds-text-primary: #f3f6fc;
-  --ds-text-body: #d8e0ee;
-  --ds-text-muted: #9aa7c0;
-  --ds-text-icon: #8f9db6;
+  --ds-text-primary: #ffffff;
+  --ds-text-body: #e5e5e5;
+  --ds-text-muted: #b3b3b3;
+  --ds-text-subtle: #727272;
+  --ds-text-icon: #b3b3b3;
 
   --ds-accent: #f97316;
   --ds-accent-hover: #fb923c;
-  --ds-accent-ink: #0b0e14;
+  --ds-accent-active: #ea580c;
+  --ds-accent-ink: #000000;
   --ds-accent-text: #fb923c;
   --ds-accent-text-hover: #fdba74;
-  --ds-accent-soft: rgba(249, 115, 22, 0.15);
-  --ds-accent-border: rgba(249, 115, 22, 0.48);
+  --ds-accent-soft: rgba(249, 115, 22, 0.16);
+  --ds-accent-border: rgba(249, 115, 22, 0.45);
 
   --ds-link: #fb923c;
   --ds-link-hover: #fdba74;
 
   --ds-ok-bg: rgba(16, 185, 129, 0.13);
-  --ds-ok-border: rgba(16, 185, 129, 0.42);
+  --ds-ok-border: rgba(16, 185, 129, 0.4);
   --ds-ok-text: #6ee7b7;
 
   --ds-warn-bg: rgba(245, 158, 11, 0.14);
-  --ds-warn-border: rgba(245, 158, 11, 0.45);
+  --ds-warn-border: rgba(245, 158, 11, 0.42);
   --ds-warn-text: #fcd34d;
 
   --ds-err-bg: rgba(239, 68, 68, 0.14);
-  --ds-err-border: rgba(239, 68, 68, 0.45);
+  --ds-err-border: rgba(239, 68, 68, 0.42);
   --ds-err-text: #fca5a5;
 
-  --ds-selection-bg: rgba(249, 115, 22, 0.34);
-  --ds-selection-fg: #f8fafc;
-  --ds-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.24);
-  --ds-shadow-md: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --ds-selection-bg: rgba(249, 115, 22, 0.3);
+  --ds-selection-fg: #ffffff;
+  --ds-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
+  --ds-shadow-md: 0 12px 32px rgba(0, 0, 0, 0.55);
 }
 
 @layer base {
@@ -200,7 +211,7 @@ html.dark {
     color: var(--ds-selection-fg);
   }
 
-  /* Unify upstream text-blue-500 / text-blue-600 links with studio link palette in Light & Dark themes (>= 5.1:1 AA) */
+  /* Unify upstream text-blue-500 / text-blue-600 links with Strike Orange link palette (>= 5.1:1 AA) */
   html:not(.dark) .text-blue-500,
   html:not(.dark) .text-blue-600 {
     color: var(--ds-link) !important;
@@ -216,11 +227,6 @@ html.dark {
   html.dark .text-blue-500:hover,
   html.dark .text-blue-600:hover {
     color: var(--ds-link-hover);
-  }
-
-  /* Harmonize upstream Switch toggles (checked:bg-blue-700) with DemoStrike Strike Orange accent */
-  input[type='checkbox'][class*='checked:bg-blue-700']:checked {
-    background-color: var(--ds-accent) !important;
   }
 
   /* Scale virtualized tables to 100% of desktop container width (eliminates dead right-hand void)
@@ -263,7 +269,7 @@ html.dark {
   code,
   pre {
     font-family: var(--ds-font-mono);
-    background-color: var(--ds-bg-panel);
+    background-color: var(--ds-bg-control);
     border: 1px solid var(--ds-border);
     color: var(--ds-text-primary);
   }
@@ -281,17 +287,7 @@ html.dark {
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background-color: var(--ds-text-muted);
-  }
-
-  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']),
-  select,
-  textarea {
-    background-color: var(--ds-bg-input);
-    border-color: var(--ds-border-strong);
-    color: var(--ds-text-primary);
-    caret-color: var(--ds-accent);
-    transition: border-color 120ms ease, background-color 120ms ease;
+    background-color: var(--ds-text-subtle);
   }
 
   /* Prevent native browser select arrow from doubling up with base.css custom SVG chevron */
@@ -300,18 +296,20 @@ html.dark {
     -webkit-appearance: none;
   }
 
-  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):focus,
-  select:focus,
-  textarea:focus {
-    border-color: var(--ds-accent);
-    outline: 2px solid var(--ds-accent);
-    outline-offset: 1px;
-  }
-
   input[type='checkbox'],
   input[type='radio'],
   input[type='range'] {
     accent-color: var(--ds-accent);
+  }
+
+  progress::-webkit-progress-bar {
+    background-color: var(--ds-border);
+    border-radius: 6px;
+  }
+
+  progress::-webkit-progress-value {
+    border-radius: 6px;
+    background-color: var(--ds-accent);
   }
 
   /* Keep Inter Variable with tabular figures for stats/metrics; reserve .ds-mono for ticks/paths/hashes */
@@ -341,7 +339,133 @@ html.dark {
   }
 }
 
-/* PWDS Studio semantic primitives — fully theme-aware (Dark + Light) */
+/* Harmonize native inputs & selects cleanly to #242424 control surface (Dark) / #FFFFFF (Light) */
+input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']),
+select,
+textarea {
+  background-color: var(--ds-bg-input);
+  border-color: var(--ds-border-strong);
+  color: var(--ds-text-primary);
+  caret-color: var(--ds-accent);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):focus,
+select:focus,
+textarea:focus {
+  border-color: var(--ds-accent);
+  outline: 2px solid var(--ds-accent);
+  outline-offset: 1px;
+}
+
+/* Ensure keyboard focus rings are never hidden by upstream focus-visible:outline-hidden utilities */
+button:focus-visible,
+a:focus-visible,
+[role='combobox']:focus-visible {
+  outline: 2px solid var(--ds-accent) !important;
+  outline-offset: 2px;
+}
+
+/* Harmonize upstream ButtonVariant.Default to #242424 control surface (Dark) / #FFFFFF (Light) */
+button[class*='h-30'][class*='bg-gray-50'][class*='border-gray-400']:not(:disabled):not([aria-disabled='true']) {
+  background-color: var(--ds-bg-control);
+  border-color: var(--ds-border-strong);
+  color: var(--ds-text-primary);
+}
+button[class*='h-30'][class*='bg-gray-50'][class*='border-gray-400']:hover:not(:disabled):not([aria-disabled='true']) {
+  background-color: var(--ds-bg-hover);
+  border-color: var(--ds-text-subtle);
+  color: var(--ds-text-primary);
+}
+
+/* Harmonize upstream FilterValue selected chips (e.g. Side CT/T) with Strike Orange selection tint */
+button[class*='min-w-32'][class*='bg-gray-50'][class*='border-gray-400'] {
+  background-color: var(--ds-accent-soft);
+  border-color: var(--ds-accent-border);
+  color: var(--ds-accent-text);
+  font-weight: 600;
+}
+
+/* Harmonize Team Performance economy-type chart: Total bar in PWDS Strike Orange (AAA black ink)
+   and fix upstream invisible white-on-white zero-value bar labels in Light theme */
+.w-32.bg-blue-700 {
+  background-color: var(--ds-accent) !important;
+}
+.w-32.bg-blue-700 > span {
+  color: var(--ds-accent-ink) !important;
+  font-weight: 600;
+}
+.w-32.border.border-gray-400 > span {
+  color: var(--ds-text-muted) !important;
+}
+
+/* Harmonize ALL upstream blue chrome components (ButtonVariant.Primary, Switch, RangeSlider,
+   OptionCard, NumberBadge, DayPicker, Milkdown, table column drag indicator, drawing outline)
+   with PWDS Strike Orange — zero generic blue/purple/green UI chrome! */
+button[class*='bg-blue-600'][class*='border-blue-600'] {
+  background-color: var(--ds-accent) !important;
+  border-color: var(--ds-accent) !important;
+  color: var(--ds-accent-ink) !important;
+  font-weight: 600;
+}
+button[class*='bg-blue-600'][class*='border-blue-600']:hover:not(:disabled) {
+  background-color: var(--ds-accent-hover) !important;
+  border-color: var(--ds-accent-hover) !important;
+  color: var(--ds-accent-ink) !important;
+}
+button[class*='bg-blue-600'][class*='border-blue-600']:active:not(:disabled) {
+  background-color: var(--ds-accent-active) !important;
+  border-color: var(--ds-accent-active) !important;
+  color: var(--ds-accent-ink) !important;
+}
+
+input[type='checkbox'][class*='checked:bg-blue-700']:checked {
+  background-color: var(--ds-accent) !important;
+}
+
+[data-checked][class*='data-checked:border-blue-600'] {
+  border-color: var(--ds-accent) !important;
+}
+[data-checked] [class*='in-data-checked:bg-blue-600'] {
+  background-color: var(--ds-accent) !important;
+  border-color: var(--ds-accent) !important;
+}
+
+[class*='rounded-full'][class*='bg-blue-600'] {
+  background-color: var(--ds-accent) !important;
+}
+[class*='rounded-full'][class*='border-blue-600'] {
+  border-color: var(--ds-accent) !important;
+}
+[class*='rounded-full'][class*='bg-blue-700'][class*='min-w-20'] {
+  background-color: var(--ds-accent) !important;
+  color: var(--ds-accent-ink) !important;
+}
+
+.border-l-blue-700 {
+  border-left-color: var(--ds-accent) !important;
+}
+
+.outline-blue-700 {
+  outline-color: var(--ds-accent) !important;
+}
+
+.ProseMirror-selectednode {
+  outline: 2px solid var(--ds-accent) !important;
+}
+
+.rdp-root {
+  --rdp-accent-color: var(--ds-accent-ink) !important;
+  --rdp-accent-background-color: var(--ds-accent) !important;
+}
+
+/* PWDS Spotify-Dark + Strike Orange semantic primitives — fully theme-aware (Dark + Light) */
+.ds-title-bar {
+  background-color: var(--ds-bg-frame);
+  border-bottom: 1px solid var(--ds-border);
+  color: var(--ds-text-primary);
+}
+
 .ds-surface {
   background-color: var(--ds-bg-surface);
   border: 1px solid var(--ds-border);
@@ -356,6 +480,23 @@ html.dark {
   color: var(--ds-text-body);
 }
 
+.ds-tile {
+  background-color: var(--ds-bg-tile);
+  border-radius: 6px;
+}
+
+.ds-tile-interactive {
+  background-color: var(--ds-bg-tile);
+  border: 1px solid var(--ds-border);
+  border-radius: 6px;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.ds-tile-interactive:hover {
+  background-color: var(--ds-bg-hover);
+  border-color: var(--ds-border-strong);
+}
+
 .ds-link {
   color: var(--ds-link);
   text-decoration: underline;
@@ -368,14 +509,14 @@ html.dark {
   color: var(--ds-link-hover);
 }
 
-/* Primary Strike CTA — high-contrast dark obsidian ink on Strike Orange (7.64:1 AAA) */
+/* Primary Strike CTA — pure #000000 ink on #F97316 Strike Orange (7.5:1+ WCAG AAA) */
 .ds-btn-strike {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   border-radius: 6px;
-  border: 1px solid rgba(194, 65, 12, 0.55);
+  border: 1px solid var(--ds-accent-active);
   background-color: var(--ds-accent);
   color: var(--ds-accent-ink);
   font-weight: 600;
@@ -390,10 +531,13 @@ html.dark {
 
 .ds-btn-strike:hover:not(:disabled) {
   background-color: var(--ds-accent-hover);
+  border-color: var(--ds-accent-hover);
   color: var(--ds-accent-ink);
 }
 
 .ds-btn-strike:active:not(:disabled) {
+  background-color: var(--ds-accent-active);
+  border-color: var(--ds-accent-active);
   transform: translateY(1px);
 }
 
@@ -422,7 +566,7 @@ html.dark {
 
 .ds-btn-secondary:hover:not(:disabled) {
   background-color: var(--ds-bg-hover);
-  border-color: var(--ds-text-muted);
+  border-color: var(--ds-text-subtle);
   color: var(--ds-text-primary);
 }
 
@@ -635,7 +779,7 @@ html.dark {
   box-shadow: inset 0 0 0 1px var(--ds-accent-border);
 }
 
-/* Studio sidebar navigation rail (accessible icon + label, no one-sided bar) */
+/* Studio sidebar navigation rail (accessible icon + label, Spotify neutral #181818) */
 .ds-left-bar {
   background-color: var(--ds-bg-rail);
   border-right: 1px solid var(--ds-border);
@@ -692,4 +836,16 @@ a[aria-current='page'].min-w-fit::after {
 /* Keep wrapped heatmap action controls vertically separated when an export receipt banner expands */
 .flex.flex-wrap.gap-x-8 {
   row-gap: 8px;
+}
+
+/* Windows Forced Colors (High Contrast) accessibility fallback */
+@media (forced-colors: active) {
+  .ds-btn-strike,
+  .ds-btn-secondary,
+  .ds-surface,
+  .ds-panel,
+  .ds-nav-item[aria-current='page'],
+  .ds-settings-tab-active {
+    border: 1px solid ButtonText;
+  }
 }

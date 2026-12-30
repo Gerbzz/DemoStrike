@@ -20,8 +20,6 @@ import type {
 import {
   exportMatchDcnCatalog,
   openInFilmStrike,
-  PreflightStatusPill,
-  useCapturePreflight,
 } from './dcn-studio';
 import type { DcnCatalogExportReceipt, OpenFilmStrikeResult, SavedEditHandoff } from './dcn-studio';
 import {
@@ -47,7 +45,7 @@ const labels: Record<string, string> = {
 };
 
 const colors: Record<string, string> = {
-  smoke: '#cbd5e1',
+  smoke: '#d4d4d4',
   flash: '#fde047',
   he: '#fb923c',
   molotov: '#f97316',
@@ -86,7 +84,7 @@ export function GrenadesFinderLoader() {
   });
   const [radarError, setRadarError] = useState('');
 
-  // Offline FilmStrike / ClipStrike edit handoff state
+  // Offline FilmStrike edit handoff state
   const [handoffBusy, setHandoffBusy] = useState(false);
   const [lineupHoldMs, setLineupHoldMs] = useState(1200);
   const [handoffError, setHandoffError] = useState('');
@@ -114,7 +112,6 @@ export function GrenadesFinderLoader() {
   const [captureError, setCaptureError] = useState('');
   const [captureReceipt, setCaptureReceipt] = useState<QueuedCaptureJobReceipt | null>(null);
 
-  const { preflight, refreshPreflight } = useCapturePreflight(libraryPath ?? '');
   const mapInfo = CALIBRATED_CS2_MAPS[detail.summary.mapName];
 
   const reloadMetadata = useCallback(async () => {
@@ -510,10 +507,9 @@ export function GrenadesFinderLoader() {
     <Content>
       <div className="ds-surface mb-12 flex flex-wrap items-center justify-between gap-12 p-16">
         <div>
-          <div className="flex flex-wrap items-center gap-8">
+          <div className="flex flex-wrap items-baseline gap-10">
             <h1 className="text-title text-gray-900">Grenade finder</h1>
-            <span className="ds-pill ds-mono">{detail.summary.mapName}</span>
-            <PreflightStatusPill preflight={preflight} onRefresh={() => void refreshPreflight()} compact />
+            <span className="ds-mono text-caption text-gray-600">{detail.summary.mapName}</span>
           </div>
           <p className="mt-4 max-w-[660px] text-gray-700">
             Inspect recorded trajectories, kinematics, and callouts, stage 3-take HLAE captures, or export to FilmStrike and Daily CS Nades.
@@ -713,7 +709,7 @@ export function GrenadesFinderLoader() {
                       >
                         <span
                           className="h-8 w-8 shrink-0 rounded-full"
-                          style={{ background: colors[event.utilityType] ?? '#94a3b8' }}
+                          style={{ background: colors[event.utilityType] ?? '#b3b3b3' }}
                           aria-hidden="true"
                         />
                         <span className="min-w-0 flex-1">
@@ -816,7 +812,7 @@ export function GrenadesFinderLoader() {
                 This map has no verified coordinate calibration. Throw details remain available in the list.
               </div>
             ) : (
-              <div className="relative min-h-[360px] flex-1 overflow-hidden rounded-8 border border-gray-300 bg-[#0d1017]">
+              <div className="relative min-h-[360px] flex-1 overflow-hidden rounded-8 border border-gray-300 bg-[#000000]">
                 <svg
                   viewBox={`${viewX} ${viewY} ${viewSize} ${viewSize}`}
                   className="absolute size-full"
@@ -827,9 +823,9 @@ export function GrenadesFinderLoader() {
                     <image href={radarUrl} width="1024" height="1024" />
                   ) : (
                     <>
-                      <rect width="1024" height="1024" fill="#0d1017" />
+                      <rect width="1024" height="1024" fill="#000000" />
                       {Array.from({ length: 17 }, (_, index) => (
-                        <g key={index} stroke={index % 4 === 0 ? '#263147' : '#182030'} strokeWidth={index % 4 === 0 ? '2' : '1'}>
+                        <g key={index} stroke={index % 4 === 0 ? '#2a2a2a' : '#1a1a1a'} strokeWidth={index % 4 === 0 ? '2' : '1'}>
                           <path d={`M ${index * 64} 0 V 1024 M 0 ${index * 64} H 1024`} />
                         </g>
                       ))}
@@ -841,7 +837,7 @@ export function GrenadesFinderLoader() {
                       cx={x(event.throwPosition[0])}
                       cy={y(event.throwPosition[1])}
                       r="7"
-                      fill={colors[event.utilityType] ?? '#94a3b8'}
+                      fill={colors[event.utilityType] ?? '#b3b3b3'}
                       opacity=".45"
                     />
                   ))}
@@ -849,7 +845,7 @@ export function GrenadesFinderLoader() {
                     <>
                       <polyline
                         fill="none"
-                        stroke="#0d1017"
+                        stroke="#000000"
                         strokeWidth="15"
                         strokeLinecap="round"
                         strokeLinejoin="round"
@@ -872,7 +868,7 @@ export function GrenadesFinderLoader() {
                       cy={y(bounce[2])}
                       r="8"
                       fill="#f97316"
-                      stroke="#0d1017"
+                      stroke="#000000"
                       strokeWidth="3"
                     />
                   ))}
@@ -883,7 +879,7 @@ export function GrenadesFinderLoader() {
                         cy={y(selected.throwPosition[1])}
                         r="13"
                         fill="#ffffff"
-                        stroke="#0d1017"
+                        stroke="#000000"
                         strokeWidth="4"
                       />
                       {selectedPath.length >= 2 && (
@@ -892,7 +888,7 @@ export function GrenadesFinderLoader() {
                           cy={y(selectedPath.at(-1)![2])}
                           r="13"
                           fill={colors[selected.utilityType] ?? '#f97316'}
-                          stroke="#0d1017"
+                          stroke="#000000"
                           strokeWidth="4"
                         />
                       )}
@@ -902,13 +898,13 @@ export function GrenadesFinderLoader() {
 
                 {selectedPath.length >= 2 && (
                   <div
-                    className="absolute right-8 top-8 flex items-center gap-4 rounded-8 border border-[#323d56] bg-[#0d1017eb] p-4 text-[#f3f6fc]"
+                    className="absolute right-8 top-8 flex items-center gap-4 rounded-8 border border-[#333333] bg-[#121212eb] p-4 text-[#ffffff]"
                     aria-label="Map zoom controls"
                   >
                     <button
                       type="button"
                       aria-label="Zoom out"
-                      className="inline-flex cursor-pointer items-center rounded-4 px-8 py-4 text-[#f3f6fc] hover:bg-[#1e2638]"
+                      className="inline-flex cursor-pointer items-center rounded-4 px-8 py-4 text-[#ffffff] hover:bg-[#282828]"
                       onClick={() => setManualZoom(Math.max(1, zoom / 1.4))}
                     >
                       <IconMinus size={14} />
@@ -916,7 +912,7 @@ export function GrenadesFinderLoader() {
                     <button
                       type="button"
                       aria-label="Fit selected path"
-                      className="cursor-pointer rounded-4 px-8 py-4 text-caption font-medium text-[#f3f6fc] hover:bg-[#1e2638]"
+                      className="cursor-pointer rounded-4 px-8 py-4 text-caption font-medium text-[#ffffff] hover:bg-[#282828]"
                       onClick={() => setManualZoom(null)}
                     >
                       Fit path
@@ -924,7 +920,7 @@ export function GrenadesFinderLoader() {
                     <button
                       type="button"
                       aria-label="Full map"
-                      className="cursor-pointer rounded-4 px-8 py-4 text-caption font-medium text-[#f3f6fc] hover:bg-[#1e2638]"
+                      className="cursor-pointer rounded-4 px-8 py-4 text-caption font-medium text-[#ffffff] hover:bg-[#282828]"
                       onClick={() => setManualZoom(1)}
                     >
                       Full map
@@ -932,7 +928,7 @@ export function GrenadesFinderLoader() {
                     <button
                       type="button"
                       aria-label="Zoom in"
-                      className="inline-flex cursor-pointer items-center rounded-4 px-8 py-4 text-[#f3f6fc] hover:bg-[#1e2638]"
+                      className="inline-flex cursor-pointer items-center rounded-4 px-8 py-4 text-[#ffffff] hover:bg-[#282828]"
                       onClick={() => setManualZoom(Math.min(4, zoom * 1.4))}
                     >
                       <IconPlus size={14} />
@@ -941,7 +937,7 @@ export function GrenadesFinderLoader() {
                 )}
 
                 {!radarUrl && (
-                  <p className="ds-mono absolute bottom-8 left-8 rounded-4 border border-[#323d56] bg-[#0d1017e0] px-10 py-4 text-caption text-[#d8e0ee]">
+                  <p className="ds-mono absolute bottom-8 left-8 rounded-4 border border-[#333333] bg-[#121212e0] px-10 py-4 text-caption text-[#b3b3b3]">
                     Calibrated coordinate grid · attach 1024x1024 radar PNG below
                   </p>
                 )}
@@ -1035,7 +1031,7 @@ export function GrenadesFinderLoader() {
                       <div className="ds-mono mt-4 break-all">CSthrowback request: {handoff.requestPath}</div>
                       <div className="ds-mono break-all">Plan: {handoff.planPath}</div>
                       <div className="ds-mono break-all">Project: {handoff.projectPath}</div>
-                      {handoff.filmcraftProjectPath && <div className="ds-mono break-all">FilmCraft: {handoff.filmcraftProjectPath}</div>}
+                      {handoff.filmcraftProjectPath && <div className="ds-mono break-all">FilmStrike: {handoff.filmcraftProjectPath}</div>}
                     </details>
                   </div>
                 )}

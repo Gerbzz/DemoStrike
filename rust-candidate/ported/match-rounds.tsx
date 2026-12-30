@@ -18,7 +18,7 @@ export function Rounds() {
           <th className="p-8">Start tick</th><th className="p-8">End tick</th>
           <th className="p-8">Observed CT / T</th><th className="p-8 text-right">Enemy kills</th>
         </tr></thead><tbody>{(selected ? [selected] : rounds).map((round) => <tr key={round.roundNumber} className="border-t border-gray-300">
-          <td className="p-8">{selected ? round.roundNumber : <Link className="text-blue-600 underline" to={String(round.roundNumber)}>{round.roundNumber}</Link>}</td>
+          <td className="p-8">{selected ? round.roundNumber : <Link className="ds-link" to={String(round.roundNumber)}>{round.roundNumber}</Link>}</td>
           <td className="p-8">{round.winner ?? 'Unavailable'}</td>
           <td className="p-8">{round.startTick ?? 'Unavailable'}</td>
           <td className="p-8">{round.endTick ?? 'Unavailable'}</td>
@@ -26,7 +26,7 @@ export function Rounds() {
           <td className="p-8 text-right tabular-nums">{round.combat?.enemyKills ?? '—'}</td>
         </tr>)}</tbody></table>
       </div>}
-    {selected && <Link to=".." relative="path" className="mt-16 text-blue-600 underline">All rounds</Link>}
+    {selected && <Link to=".." relative="path" className="ds-link mt-16">All rounds</Link>}
   </Content>;
 }
 

@@ -63,7 +63,7 @@ export function tacticalGridRadarDataUri(mapName: string, radarLevel: RadarLevel
   for (let i = 0; i <= 16; i++) {
     const pos = i * 64;
     const major = i % 4 === 0;
-    const stroke = major ? '#3b4e70' : '#26344c';
+    const stroke = major ? '#2e2e2e' : '#1d1d1d';
     const width = major ? '3' : '1.5';
     lines.push(`<line x1="${pos}" y1="0" x2="${pos}" y2="1024" stroke="${stroke}" stroke-width="${width}"/>`);
     lines.push(`<line x1="0" y1="${pos}" x2="1024" y2="${pos}" stroke="${stroke}" stroke-width="${width}"/>`);
@@ -71,20 +71,20 @@ export function tacticalGridRadarDataUri(mapName: string, radarLevel: RadarLevel
   const safeLabel = mapName.replace(/[^A-Za-z0-9_-]/g, '');
   const levelLabel = radarLevel === RadarLevel.Lower ? ' · LOWER' : '';
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">`
-    + `<defs><radialGradient id="g" cx="50%" cy="50%" r="65%"><stop offset="0%" stop-color="#22304a"/><stop offset="100%" stop-color="#141c2b"/></radialGradient></defs>`
+    + `<defs><radialGradient id="g" cx="50%" cy="50%" r="65%"><stop offset="0%" stop-color="#1c1c1c"/><stop offset="100%" stop-color="#0a0a0a"/></radialGradient></defs>`
     + `<rect width="1024" height="1024" fill="url(#g)"/>`
     + lines.join('')
-    + `<rect x="176" y="192" width="240" height="224" rx="20" fill="#2c3e5e" fill-opacity="0.55" stroke="#5372a3" stroke-width="4"/>`
-    + `<rect x="608" y="560" width="256" height="240" rx="20" fill="#2c3e5e" fill-opacity="0.55" stroke="#5372a3" stroke-width="4"/>`
-    + `<rect x="448" y="320" width="128" height="360" rx="16" fill="#25344f" fill-opacity="0.5" stroke="#455f8a" stroke-width="3"/>`
-    + `<line x1="416" y1="304" x2="608" y2="680" stroke="#f97316" stroke-opacity="0.45" stroke-width="5" stroke-dasharray="14 10"/>`
-    + `<circle cx="512" cy="512" r="96" fill="none" stroke="#647da8" stroke-opacity="0.4" stroke-width="3"/>`
+    + `<rect x="176" y="192" width="240" height="224" rx="20" fill="#242424" fill-opacity="0.72" stroke="#404040" stroke-width="4"/>`
+    + `<rect x="608" y="560" width="256" height="240" rx="20" fill="#242424" fill-opacity="0.72" stroke="#404040" stroke-width="4"/>`
+    + `<rect x="448" y="320" width="128" height="360" rx="16" fill="#202020" fill-opacity="0.68" stroke="#363636" stroke-width="3"/>`
+    + `<line x1="416" y1="304" x2="608" y2="680" stroke="#f97316" stroke-opacity="0.5" stroke-width="5" stroke-dasharray="14 10"/>`
+    + `<circle cx="512" cy="512" r="96" fill="none" stroke="#4a4a4a" stroke-opacity="0.45" stroke-width="3"/>`
     + `<line x1="472" y1="512" x2="552" y2="512" stroke="#f97316" stroke-width="4"/>`
     + `<line x1="512" y1="472" x2="512" y2="552" stroke="#f97316" stroke-width="4"/>`
     + `<circle cx="512" cy="512" r="10" fill="#f97316"/>`
-    + `<text x="272" y="322" fill="#9fb6da" font-family="sans-serif" font-size="68" font-weight="700">B</text>`
-    + `<text x="712" y="704" fill="#9fb6da" font-family="sans-serif" font-size="68" font-weight="700">A</text>`
-    + `<text x="28" y="54" fill="#c4d3ec" font-family="sans-serif" font-size="26" font-weight="600">${safeLabel}${levelLabel} · 1024x1024 CALIBRATED</text>`
+    + `<text x="272" y="322" fill="#b3b3b3" font-family="sans-serif" font-size="68" font-weight="700">B</text>`
+    + `<text x="712" y="704" fill="#b3b3b3" font-family="sans-serif" font-size="68" font-weight="700">A</text>`
+    + `<text x="28" y="54" fill="#d4d4d4" font-family="sans-serif" font-size="26" font-weight="600">${safeLabel}${levelLabel} · 1024x1024 CALIBRATED</text>`
     + `</svg>`;
   const uri = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
   gridSvgCache.set(key, uri);

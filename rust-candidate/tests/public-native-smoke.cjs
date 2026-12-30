@@ -361,7 +361,7 @@ async function main() {
       const plan = text.match(/Plan:\s*(.+?capture-edit-plan\.json)/);
       const project = text.match(/Project:\s*(.+?offline-edit\.cstrike)/);
       const request = text.match(/CSthrowback request:\s*(.+?capture-request\.json)/);
-      const filmcraft = text.match(/FilmCraft:\s*(.+?offline-edit\.fcproj)/);
+      const filmcraft = text.match(/Film(?:Strike|Craft):\s*(.+?offline-edit\.fcproj)/);
       return { plan: plan?.[1], project: project?.[1], request: request?.[1], filmcraft: filmcraft?.[1] };
     });
     assert.ok(handoffPaths.plan && handoffPaths.project && handoffPaths.request && handoffPaths.filmcraft,
@@ -425,7 +425,7 @@ async function main() {
     const savedPaths = page.locator('[data-selected-throw] [role="status"] details');
     await savedPaths.locator('summary').click();
     assert.equal(await savedPaths.getAttribute('open'), '');
-    assert.ok(await savedPaths.getByText('FilmCraft:', { exact: false }).isVisible());
+    assert.ok(await savedPaths.getByText('FilmStrike:', { exact: false }).isVisible());
     await savedPaths.locator('summary').click();
     assert.equal(await savedPaths.getAttribute('open'), null);
     await page.getByText('Offline plan saved locally.').scrollIntoViewIfNeeded();

@@ -119,7 +119,7 @@ export function LocalLibrary({ path, onBack }: { path: string; onBack: () => voi
                   </tr></thead>
                   <tbody>{matches.map((match) => (
                     <tr key={match.id} className={selectedId === match.id ? 'bg-gray-200' : 'border-t border-gray-300'}>
-                      <td className="p-8"><button type="button" className="text-left text-blue-600 underline"
+                      <td className="p-8"><button type="button" className="ds-link text-left"
                         aria-current={selectedId === match.id ? 'true' : undefined}
                         onClick={() => setSelectedId(match.id)}>{match.fileName}</button></td>
                       <td className="p-8">{match.mapName}</td>
@@ -142,7 +142,7 @@ export function LocalLibrary({ path, onBack }: { path: string; onBack: () => voi
                     <div className="mb-16 flex flex-wrap gap-8" role="tablist" aria-label="Match details">
                       {(['overview', 'rounds', 'players', 'utility'] as const).map((item) => (
                         <button key={item} type="button" role="tab" aria-selected={tab === item}
-                          className={tab === item ? 'rounded-4 bg-blue-600 px-12 py-8 text-white' : 'rounded-4 border border-gray-400 px-12 py-8'}
+                          className={tab === item ? 'ds-btn-strike' : 'ds-btn-secondary'}
                           onClick={() => setTab(item)}>{item[0].toUpperCase() + item.slice(1)}</button>
                       ))}
                     </div>

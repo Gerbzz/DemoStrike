@@ -72,7 +72,7 @@ function buildHeatmapBase64(): string {
   if (!context) {
     throw new Error('Could not create 2D canvas context for heatmap export.');
   }
-  context.fillStyle = '#0c0f16';
+  context.fillStyle = '#000000';
   context.fillRect(0, 0, width, height);
   context.drawImage(sourceCanvas, 0, 0);
 

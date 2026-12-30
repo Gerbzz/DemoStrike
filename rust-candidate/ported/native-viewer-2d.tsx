@@ -14,13 +14,13 @@ const calibratedMaps: Record<string, Pick<Map, 'posX' | 'posY' | 'scale' | 'rada
   de_ancient: { posX: -2953, posY: 2164, scale: 5, radarSize: 1024 },
 };
 const chunkTicks = 512;
-const sideColor = (side: string | null) => side === 'CT' ? '#65a9e8' : side === 'T' ? '#e7b75f' : '#9ca3af';
+const sideColor = (side: string | null) => side === 'CT' ? '#60a5fa' : side === 'T' ? '#f59e0b' : '#b3b3b3';
 const grenadeColor = (kind: string | null) => {
-  if (kind?.includes('Smoke')) return '#b9c5d2';
-  if (kind?.includes('Flash')) return '#f4e88d';
-  if (kind?.includes('Molotov')) return '#ed8b53';
-  if (kind?.includes('HEGrenade')) return '#ec646b';
-  return '#b8a6ed';
+  if (kind?.includes('Smoke')) return '#d4d4d4';
+  if (kind?.includes('Flash')) return '#fde047';
+  if (kind?.includes('Molotov')) return '#f97316';
+  if (kind?.includes('HEGrenade')) return '#fb923c';
+  return '#a3a3a3';
 };
 const grenadeLabel = (kind: string | null) => {
   if (kind?.includes('Smoke')) return 'Smoke';
@@ -158,7 +158,7 @@ export function Viewer2DLoader() {
     <p className="max-w-[640px] text-gray-700">{!map
       ? 'This map has no verified CSDM coordinate calibration in the native viewer.'
       : 'This import has no verified per-frame player positions for this round. Older libraries remain readable and can still use their recorded match views.'}</p>
-    <Link className="text-blue-600 underline" to={`/matches/${checksum}/rounds`}>Back to recorded rounds</Link>
+    <Link className="ds-link" to={`/matches/${checksum}/rounds`}>Back to recorded rounds</Link>
   </div>;
 
   return <div className="flex min-h-0 flex-1 flex-col" data-current-tick={tick}
@@ -166,7 +166,7 @@ export function Viewer2DLoader() {
     <header className="flex flex-wrap items-center justify-between gap-8 border-b border-gray-300 px-16 py-8">
       <div><h1 className="text-subtitle">2D viewer  -  Round {roundNumber}</h1>
         <p className="text-gray-700">Recorded positions at absolute demo ticks  -  {meta.playerSampleCount.toLocaleString()} player frames</p></div>
-      <label className="cursor-pointer rounded border border-gray-300 px-8 py-4 text-blue-600">
+      <label className="ds-btn-secondary cursor-pointer">
         Choose local radar PNG<input className="sr-only" type="file" accept="image/png"
           aria-label="Choose local radar PNG" onChange={(event) => void chooseRadar(event.target.files?.[0])} />
       </label>
@@ -176,10 +176,10 @@ export function Viewer2DLoader() {
     <div className="flex min-h-0 flex-1 flex-col gap-12 overflow-auto p-12 lg:flex-row">
       <section aria-label="Recorded map" className="relative mx-auto aspect-square w-full max-w-[600px] min-w-0 shrink-0 overflow-hidden rounded border border-gray-300 bg-gray-100 lg:mx-0 lg:h-full lg:w-auto">
         <svg viewBox="0 0 1024 1024" className="size-full" role="img" aria-label={`Observed players and projectiles on ${meta.mapName}`}>
-          {!radarUrl && <><rect width="1024" height="1024" fill="#1c2228" />
+          {!radarUrl && <><rect width="1024" height="1024" fill="#000000" />
             {Array.from({ length: 17 }, (_, index) => <React.Fragment key={index}>
-              <line x1={index * 64} y1="0" x2={index * 64} y2="1024" stroke="#36404a" strokeWidth="1" />
-              <line x1="0" y1={index * 64} x2="1024" y2={index * 64} stroke="#36404a" strokeWidth="1" />
+              <line x1={index * 64} y1="0" x2={index * 64} y2="1024" stroke="#242424" strokeWidth="1" />
+              <line x1="0" y1={index * 64} x2="1024" y2={index * 64} stroke="#242424" strokeWidth="1" />
             </React.Fragment>)}</>}
           {radarUrl && <image href={radarUrl} width="1024" height="1024" />}
           {grenades.map((grenade) => {
@@ -194,7 +194,7 @@ export function Viewer2DLoader() {
               onClick={() => setFocusedPlayer(player.steamid)} className="cursor-pointer">
               <title>{player.name} - {player.side ?? 'unassigned'} - {player.health ?? 'unknown'} HP</title>
               <circle r={focusedPlayer === player.steamid ? 15 : 11} fill={sideColor(player.side)}
-                stroke={focusedPlayer === player.steamid ? '#fff' : '#101820'} strokeWidth="3" />
+                stroke={focusedPlayer === player.steamid ? '#fff' : '#000000'} strokeWidth="3" />
               {player.yaw !== null && <line x1="0" y1="0" x2={Math.cos(player.yaw * Math.PI / 180) * 23}
                 y2={-Math.sin(player.yaw * Math.PI / 180) * 23} stroke="white" strokeWidth="3" />}
               {focusedPlayer === player.steamid && <text x="20" y="5" fill="white" fontSize="17"
@@ -236,7 +236,7 @@ export function Viewer2DLoader() {
     <footer className="border-t border-gray-300 p-12">
       <div className="mb-8 flex flex-wrap items-center gap-8">
         <Link to={`/matches/${checksum}/viewer-2d/${Math.max(1, roundNumber - 1)}`}
-          aria-disabled={roundNumber <= 1} className={roundNumber <= 1 ? 'pointer-events-none text-gray-500' : 'text-blue-600 underline'}>Previous round</Link>
+          aria-disabled={roundNumber <= 1} className={roundNumber <= 1 ? 'pointer-events-none text-gray-500' : 'ds-link'}>Previous round</Link>
         <button type="button" className="min-w-[76px] rounded border border-gray-300 px-8 py-4"
           onClick={() => setPlaying((value) => !value)} aria-label={playing ? 'Pause replay' : 'Play replay'}>
           {playing ? 'Pause' : 'Play'}
@@ -247,14 +247,14 @@ export function Viewer2DLoader() {
         </select>
         <Link to={`/matches/${checksum}/viewer-2d/${roundNumber + 1}`}
           aria-disabled={roundNumber >= match.rounds.length}
-          className={roundNumber >= match.rounds.length ? 'pointer-events-none text-gray-500' : 'text-blue-600 underline'}>Next round</Link>
+          className={roundNumber >= match.rounds.length ? 'pointer-events-none text-gray-500' : 'ds-link'}>Next round</Link>
         <span className="ml-auto tabular-nums text-gray-700">{tick.toLocaleString()} / {end.toLocaleString()}</span>
       </div>
       <div className="relative">
         <div className="pointer-events-none absolute inset-x-0 top-1/2 h-4">
           {deaths.map((event) => <span key={event.sourceIndex} className="absolute h-4 w-1 bg-red-500"
             style={{ left: `${(event.tick - start) / (end - start) * 100}%` }} />)}
-          {throws.map((event) => <span key={event.id} className="absolute h-4 w-1 bg-blue-500"
+          {throws.map((event) => <span key={event.id} className="absolute h-4 w-1 bg-orange-500"
             style={{ left: `${(event.throwTick - start) / (end - start) * 100}%` }} />)}
         </div>
         <input type="range" aria-label="Round timeline" className="w-full" min={start} max={end} step={1} value={tick}

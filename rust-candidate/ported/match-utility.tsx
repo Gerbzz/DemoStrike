@@ -5,7 +5,7 @@ import { GrenadesTabs } from 'csdm/ui/match/grenades/grenades-tabs';
 import { describe, invoke } from './match-data';
 import { useOptionalResolvedMatch, useSourceMatch } from './match-loader';
 import type { QueuedCaptureJobReceipt } from './csdm-types';
-import { exportMatchDcnCatalog, PreflightStatusPill, useCapturePreflight } from './dcn-studio';
+import { exportMatchDcnCatalog } from './dcn-studio';
 import type { DcnCatalogExportReceipt } from './dcn-studio';
 import { IconArrowRight, IconDownload, IconExternal } from './ds-icons';
 
@@ -19,7 +19,7 @@ const UTILITY_LABELS: Record<string, string> = {
 };
 
 const UTILITY_COLORS: Record<string, string> = {
-  smoke: '#94a3b8',
+  smoke: '#b3b3b3',
   flash: '#fde047',
   he: '#fb923c',
   molotov: '#f97316',
@@ -50,8 +50,6 @@ export function GrenadesStats() {
   const [exportingDcn, setExportingDcn] = useState(false);
   const [dcnReceipt, setDcnReceipt] = useState<DcnCatalogExportReceipt | null>(null);
   const [dcnError, setDcnError] = useState('');
-
-  const { preflight, refreshPreflight } = useCapturePreflight(libraryPath ?? '');
 
   const availableTypes = useMemo(
     () => [...new Set(utilityEvents.map((e) => e.utilityType))].sort(),
@@ -131,10 +129,9 @@ export function GrenadesStats() {
     <Content>
       <div className="ds-surface flex flex-wrap items-start justify-between gap-12 p-16">
         <div>
-          <div className="flex flex-wrap items-center gap-8">
+          <div className="flex flex-wrap items-baseline gap-10">
             <h1 className="text-title text-gray-900">Recorded utility</h1>
-            <span className="ds-pill ds-mono">{summary.mapName}</span>
-            <PreflightStatusPill preflight={preflight} onRefresh={() => void refreshPreflight()} compact />
+            <span className="ds-mono text-caption text-gray-600">{summary.mapName}</span>
           </div>
           <p className="mt-4 max-w-[680px] text-gray-700">
             Filter throws by type, side, player, or round, then stage 3-take HLAE captures or export a DCN catalog.
@@ -191,7 +188,7 @@ export function GrenadesStats() {
               >
                 <span
                   aria-hidden="true"
-                  style={{ width: 8, height: 8, borderRadius: '9999px', backgroundColor: UTILITY_COLORS[kind] ?? '#94a3b8' }}
+                  style={{ width: 8, height: 8, borderRadius: '9999px', backgroundColor: UTILITY_COLORS[kind] ?? '#b3b3b3' }}
                 />
                 <span>{UTILITY_LABELS[kind] ?? kind}</span>
                 <span className="tabular-nums opacity-80">{typeCounts[kind] ?? 0}</span>
@@ -337,7 +334,7 @@ export function GrenadesStats() {
                     <span className="inline-flex items-center gap-x-6">
                       <span
                         aria-hidden="true"
-                        style={{ width: 8, height: 8, borderRadius: '9999px', backgroundColor: UTILITY_COLORS[event.utilityType] ?? '#94a3b8' }}
+                        style={{ width: 8, height: 8, borderRadius: '9999px', backgroundColor: UTILITY_COLORS[event.utilityType] ?? '#b3b3b3' }}
                       />
                       <span className="text-gray-900">{UTILITY_LABELS[event.utilityType] ?? event.utilityType}</span>
                     </span>

@@ -420,15 +420,15 @@ export function OpeningDuelsMapLoader() {
             )}
           </div>
 
-          <div className="flex min-w-0 flex-1 items-center justify-center rounded-8 border border-gray-300 bg-[#0d1017] p-12">
+          <div className="flex min-w-0 flex-1 items-center justify-center rounded-8 border border-gray-300 bg-[#000000] p-12">
             <svg viewBox="0 0 1024 1024" className="aspect-square w-full max-w-[660px]" role="img" aria-label="Opening duels map">
               {radarUrl ? (
                 <image href={radarUrl} width="1024" height="1024" />
               ) : (
                 <>
-                  <rect width="1024" height="1024" fill="#0d1017" />
+                  <rect width="1024" height="1024" fill="#000000" />
                   {Array.from({ length: 17 }, (_, idx) => (
-                    <g key={idx} stroke={idx % 4 === 0 ? '#263147' : '#182030'} strokeWidth={idx % 4 === 0 ? '2' : '1'}>
+                    <g key={idx} stroke={idx % 4 === 0 ? '#2a2a2a' : '#1a1a1a'} strokeWidth={idx % 4 === 0 ? '2' : '1'}>
                       <path d={`M ${idx * 64} 0 V 1024 M 0 ${idx * 64} H 1024`} />
                     </g>
                   ))}
@@ -445,7 +445,7 @@ export function OpeningDuelsMapLoader() {
                 return (
                   <g key={d.roundNumber} opacity={isSel ? 1 : 0.45} className="cursor-pointer" onClick={() => setSelectedRound(d.roundNumber)}>
                     <line x1={kx} y1={ky} x2={vx} y2={vy} stroke={killerColor} strokeWidth={isSel ? 4 : 2} strokeDasharray={isSel ? undefined : '6 4'} />
-                    <circle cx={kx} cy={ky} r={isSel ? 11 : 7} fill={killerColor} stroke="#0f172a" strokeWidth="3" />
+                    <circle cx={kx} cy={ky} r={isSel ? 11 : 7} fill={killerColor} stroke="#000000" strokeWidth="3" />
                     <g stroke={victimColor} strokeWidth={isSel ? 4 : 3}>
                       <line x1={vx - 8} y1={vy - 8} x2={vx + 8} y2={vy + 8} />
                       <line x1={vx + 8} y1={vy - 8} x2={vx - 8} y2={vy + 8} />

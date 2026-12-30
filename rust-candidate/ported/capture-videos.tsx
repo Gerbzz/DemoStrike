@@ -176,7 +176,7 @@ export function Videos() {
     try {
       const picked = await invoke<string | null>('csdm_choose_file', {
         title: 'Choose FilmStrike project',
-        filterName: 'FilmStrike or ClipStrike project',
+        filterName: 'FilmStrike project',
         extensions: ['fcproj', 'cstrike'],
       });
       if (picked) setProjectPathInput(picked);

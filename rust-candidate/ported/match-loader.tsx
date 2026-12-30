@@ -372,14 +372,19 @@ export function MatchLoader() {
             <Link to="/matches" className="ds-link text-body-strong no-underline hover:underline">Matches</Link>
             <span className="text-gray-500">/</span>
             <span className="ds-mono text-body-strong text-gray-900">{detail.summary.mapName}</span>
-            {headerScoreLabel && <span className="ds-pill ds-mono">{headerScoreLabel}</span>}
+            {headerScoreLabel && (
+              <>
+                <span className="text-gray-500">·</span>
+                <span className="ds-mono text-caption text-gray-700">{headerScoreLabel}</span>
+              </>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-8">
             <Link to="grenades/finder" className="ds-btn-ghost text-caption no-underline">Grenade Finder</Link>
             <Link to="/videos" className="ds-btn-ghost text-caption no-underline">Capture Queue</Link>
-            <span className={resolved.writable ? 'ds-pill ds-pill-ok' : 'ds-pill'}>
-              {resolved.writable ? 'Managed library' : 'Read only'}
-            </span>
+            {!resolved.writable && (
+              <span className="ds-mono text-caption text-gray-600">Read only</span>
+            )}
           </div>
         </div>
         {detail.summary.parserCapability === 'test-synthetic-combat-v1' && (

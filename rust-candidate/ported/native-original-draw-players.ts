@@ -20,8 +20,8 @@ export function useDrawPlayers() {
       context.save();
       context.beginPath();
       context.arc(x, y, Math.max(4, canvas.zoomedSize(8)), 0, 2 * Math.PI);
-      context.fillStyle = '#34404acc';
-      context.strokeStyle = '#e0e5e9';
+      context.fillStyle = '#282828cc';
+      context.strokeStyle = '#e5e5e5';
       context.lineWidth = 2;
       context.setLineDash([3, 2]);
       context.fill();

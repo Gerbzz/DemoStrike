@@ -150,7 +150,7 @@ export function TitleBar() {
         data-tauri-drag-region
         onMouseDown={handleHeaderMouseDown}
         onDoubleClick={() => void toggleMaximize()}
-        className="relative z-10 flex h-(--title-bar-height) items-center justify-between overflow-hidden border-b border-b-gray-300 bg-gray-100 text-gray-900"
+        className="ds-title-bar relative z-10 flex h-(--title-bar-height) items-center justify-between overflow-hidden"
       >
         <div className="flex items-center gap-x-8 pl-12">
           <button

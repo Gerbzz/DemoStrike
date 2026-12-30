@@ -20,7 +20,7 @@ function TacticalMapThumbnail({ summary }: { summary: MatchSummary }) {
   return (
     <Link
       to="grenades/finder"
-      className="group relative flex h-[136px] w-[136px] shrink-0 flex-col items-center justify-center overflow-hidden rounded-8 border border-gray-300 bg-[#0d111a] no-underline transition-colors hover:border-orange-500"
+      className="group relative flex h-[136px] w-[136px] shrink-0 flex-col items-center justify-center overflow-hidden rounded-8 border border-gray-300 bg-[#000000] no-underline transition-colors hover:border-orange-500"
       title={`Open ${summary.mapName} in Grenade Finder`}
       aria-label={`Open ${summary.mapName} tactical radar in Grenade Finder`}
     >
@@ -36,7 +36,7 @@ function TacticalMapThumbnail({ summary }: { summary: MatchSummary }) {
           <span className="text-caption text-gray-600">Uncalibrated map</span>
         </div>
       )}
-      <span className="ds-mono absolute inset-x-4 bottom-4 rounded-4 bg-[#0c0f16d9] px-6 py-2 text-center text-[11px] font-semibold text-[#f3f6fc]">
+      <span className="ds-mono absolute inset-x-4 bottom-4 rounded-4 bg-[#000000d9] px-6 py-2 text-center text-[11px] font-semibold text-[#ffffff]">
         {isCalibrated ? `${summary.mapName} · Radar` : summary.mapName}
       </span>
     </Link>

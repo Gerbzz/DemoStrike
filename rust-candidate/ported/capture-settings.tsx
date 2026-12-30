@@ -196,7 +196,7 @@ export function VideoSettings() {
               <dd className="ds-mono mt-2 break-all text-caption text-gray-600">SHA-256: {filmStrike.editor.sha256}</dd>
             </div>
             <div className="border-t border-gray-300 pt-8">
-              <dt className="text-caption uppercase tracking-wide text-gray-600">FilmCraft CLI</dt>
+              <dt className="text-caption uppercase tracking-wide text-gray-600">FilmStrike CLI</dt>
               <dd className="ds-mono mt-2 break-all text-caption text-gray-900">{filmStrike.cli.path}</dd>
               <dd className="ds-mono mt-2 break-all text-caption text-gray-600">SHA-256: {filmStrike.cli.sha256}</dd>
             </div>

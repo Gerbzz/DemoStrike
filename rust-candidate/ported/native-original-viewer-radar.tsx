@@ -20,9 +20,9 @@ export function useDrawMapRadar() {
       context.drawImage(bitmap, x, y, size, size);
       return;
     }
-    context.fillStyle = '#1c2228';
+    context.fillStyle = '#000000';
     context.fillRect(x, y, size, size);
-    context.strokeStyle = '#36404a';
+    context.strokeStyle = '#242424';
     context.lineWidth = 1;
     for (let index = 0; index <= 16; index++) {
       const offset = size * index / 16;

@@ -58,24 +58,25 @@ function writeSyntheticRadarPng(outPath) {
       const inSiteB = x >= 210 && x <= 380 && y >= 220 && y <= 380;
       const inMid = x >= 440 && x <= 550 && y >= 320 && y <= 620;
       if (inSiteA || inSiteB || inMid) {
-        raw[px] = major ? 62 : 40;
-        raw[px + 1] = major ? 76 : 52;
-        raw[px + 2] = major ? 102 : 74;
+        const v = major ? 56 : 36;
+        raw[px] = v;
+        raw[px + 1] = v;
+        raw[px + 2] = v;
         raw[px + 3] = 255;
       } else if (major) {
-        raw[px] = 44;
-        raw[px + 1] = 56;
-        raw[px + 2] = 78;
+        raw[px] = 42;
+        raw[px + 1] = 42;
+        raw[px + 2] = 42;
         raw[px + 3] = 255;
       } else if (minor) {
-        raw[px] = 26;
-        raw[px + 1] = 34;
-        raw[px + 2] = 50;
+        raw[px] = 28;
+        raw[px + 1] = 28;
+        raw[px + 2] = 28;
         raw[px + 3] = 255;
       } else {
-        raw[px] = 16;
-        raw[px + 1] = 21;
-        raw[px + 2] = 32;
+        raw[px] = 18;
+        raw[px + 1] = 18;
+        raw[px + 2] = 18;
         raw[px + 3] = 255;
       }
     }
@@ -390,7 +391,7 @@ async function auditContrastInPage(page, themeName) {
         if (bg && bg[3] > 0) layers.unshift(bg);
         cur = cur.parentElement;
       }
-      let out = theme === 'dark' ? [12, 15, 22, 1] : [246, 247, 249, 1];
+      let out = theme === 'dark' ? [18, 18, 18, 1] : [247, 247, 247, 1];
       for (const layer of layers) out = composite(layer, out);
       return out;
     }
@@ -546,11 +547,50 @@ async function main() {
     await page.screenshot({ path: path.join(screenshotsDir, '01-empty-onboarding.png'), animations: 'disabled' });
     fs.copyFileSync(path.join(screenshotsDir, '01-empty-onboarding.png'), path.join(docsAssetsDir, 'demostrike-workspace.png'));
 
-    // Verify Dark Studio contrast on onboarding
+    // Verify Dark Studio contrast AND pure neutral Spotify-Dark RGB (R === G === B) + PWDS Strike Orange (#F97316 / #000000 ink)
     const darkAudit = await auditContrastInPage(page, 'dark');
     for (const c of darkAudit.checks) {
       assert.ok(c.pass, `Dark theme WCAG AA contrast failure on ${c.label}: ${c.ratio}:1 (${c.fg} on ${c.bg})`);
     }
+    const paletteAudit = await page.evaluate(() => {
+      const parseRgb = (s) => {
+        const m = s.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+        return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+      };
+      const bgOf = (sel) => {
+        const el = document.querySelector(sel);
+        return el ? parseRgb(getComputedStyle(el).backgroundColor) : null;
+      };
+      const fgOf = (sel) => {
+        const el = document.querySelector(sel);
+        return el ? parseRgb(getComputedStyle(el).color) : null;
+      };
+      return {
+        titleBarBg: bgOf('.ds-title-bar'),
+        bodyBg: bgOf('body'),
+        leftBarBg: bgOf('.ds-left-bar'),
+        surfaceBg: bgOf('.ds-surface'),
+        secondaryBtnBg: bgOf('.ds-btn-secondary'),
+        strikeBtnBg: bgOf('.ds-btn-strike'),
+        strikeBtnFg: fgOf('.ds-btn-strike'),
+      };
+    });
+    for (const [name, rgb] of Object.entries(paletteAudit)) {
+      assert.ok(rgb, `Missing computed color for ${name}`);
+      if (name === 'strikeBtnBg') {
+        assert.deepEqual(rgb, [249, 115, 22], `Primary button must be PWDS Strike Orange #F97316, got ${rgb}`);
+      } else if (name === 'strikeBtnFg') {
+        assert.deepEqual(rgb, [0, 0, 0], `Primary button ink on #F97316 must be pure #000000, got ${rgb}`);
+      } else {
+        assert.ok(rgb[0] === rgb[1] && rgb[1] === rgb[2], `Spotify-Dark surface ${name} has non-neutral tint: rgb(${rgb.join(', ')})`);
+      }
+    }
+    assert.deepEqual(paletteAudit.titleBarBg, [0, 0, 0], `Outer TitleBar must be #000000, got ${paletteAudit.titleBarBg}`);
+    assert.deepEqual(paletteAudit.bodyBg, [18, 18, 18], `Primary canvas must be Spotify #121212, got ${paletteAudit.bodyBg}`);
+    assert.deepEqual(paletteAudit.leftBarBg, [24, 24, 24], `LeftBar rail must be Spotify #181818, got ${paletteAudit.leftBarBg}`);
+    assert.deepEqual(paletteAudit.surfaceBg, [24, 24, 24], `Elevated card surface must be Spotify #181818, got ${paletteAudit.surfaceBg}`);
+    assert.deepEqual(paletteAudit.secondaryBtnBg, [36, 36, 36], `Toolbar control surface must be Spotify #242424, got ${paletteAudit.secondaryBtnBg}`);
+    console.log('SPOTIFY_DARK_PALETTE', JSON.stringify(paletteAudit));
     console.log('CONTRAST_DARK', JSON.stringify(darkAudit.checks));
 
     // 2. KEYBOARD SHORTCUTS MODAL, ESC DISMISS & KEYBOARD TAB FOCUS-RING SWEEP

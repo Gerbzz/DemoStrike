@@ -111,11 +111,11 @@ export function MatchHeatmap() {
     if (radarBitmap) {
       ctx.drawImage(radarBitmap, 0, 0, 1024, 1024);
     } else {
-      ctx.fillStyle = '#0d1017';
+      ctx.fillStyle = '#000000';
       ctx.fillRect(0, 0, 1024, 1024);
       for (let i = 0; i <= 16; i++) {
         const p = i * 64;
-        ctx.strokeStyle = i % 4 === 0 ? '#263147' : '#182030';
+        ctx.strokeStyle = i % 4 === 0 ? '#2a2a2a' : '#1a1a1a';
         ctx.lineWidth = i % 4 === 0 ? 2 : 1;
         ctx.beginPath();
         ctx.moveTo(p, 0);
@@ -124,7 +124,7 @@ export function MatchHeatmap() {
         ctx.lineTo(1024, p);
         ctx.stroke();
       }
-      ctx.fillStyle = '#9aa7c0';
+      ctx.fillStyle = '#b3b3b3';
       ctx.font = '600 22px sans-serif';
       ctx.fillText(`${detail.summary.mapName}${hasTwoLevels ? ` · ${radarLevel.toUpperCase()} LEVEL` : ''} · 1024x1024 CALIBRATED GRID`, 24, 42);
     }
@@ -343,7 +343,7 @@ export function MatchHeatmap() {
             </button>
           </aside>
 
-          <div className="flex min-w-0 flex-1 flex-col items-center justify-center rounded-8 border border-gray-300 bg-[#0d1017] p-12">
+          <div className="flex min-w-0 flex-1 flex-col items-center justify-center rounded-8 border border-gray-300 bg-[#000000] p-12">
             <div className="relative aspect-square w-full max-w-[680px]">
               <canvas
                 ref={displayCanvasRef}
@@ -353,7 +353,7 @@ export function MatchHeatmap() {
                 aria-label={`Match heatmap canvas for ${detail.summary.mapName}`}
               />
               {!loading && points.length === 0 && (
-                <div className="pointer-events-none absolute inset-x-16 bottom-16 rounded-8 border border-[#323d56] bg-[#0d1017eb] p-12 text-center text-[#f3f6fc]" role="status">
+                <div className="pointer-events-none absolute inset-x-16 bottom-16 rounded-8 border border-[#333333] bg-[#121212eb] p-12 text-center text-[#ffffff]" role="status">
                   {event === 'shots' && !csdmMatch.shotsRecorded
                     ? 'Weapon-fire coordinates were not recorded in this demo import.'
                     : (event === 'kills' || event === 'deaths') && !csdmMatch.positionsRecorded

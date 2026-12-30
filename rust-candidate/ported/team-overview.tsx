@@ -131,7 +131,7 @@ export function TeamOverview() {
             <h2 className="text-body-strong text-gray-900">Multi-kills</h2>
             <dl className="mt-10 grid grid-cols-5 gap-8 text-center">
               {multiKills.map((item) => (
-                <div key={item.label} className="rounded-6 bg-gray-75 px-6 py-8">
+                <div key={item.label} className="ds-tile px-6 py-8">
                   <dt className="text-caption font-semibold text-gray-600">{item.label}</dt>
                   <dd className={`mt-4 text-subtitle tabular-nums ${item.count > 0 ? 'font-bold text-gray-900' : 'text-gray-500'}`}>
                     {item.count}
@@ -144,11 +144,11 @@ export function TeamOverview() {
           <div className="border-t border-gray-300 pt-12 lg:border-t-0 lg:pl-16 lg:pt-0">
             <h2 className="text-body-strong text-gray-900">Bomb objectives</h2>
             <dl className="mt-10 grid grid-cols-2 gap-12 text-caption">
-              <div className="rounded-6 bg-gray-75 px-12 py-8">
+              <div className="ds-tile px-12 py-8">
                 <dt className="text-gray-600">Bombs planted</dt>
                 <dd className="mt-4 text-subtitle font-semibold tabular-nums text-gray-900">{bombPlantedCount}</dd>
               </div>
-              <div className="rounded-6 bg-gray-75 px-12 py-8">
+              <div className="ds-tile px-12 py-8">
                 <dt className="text-gray-600">Bombs defused</dt>
                 <dd className="mt-4 text-subtitle font-semibold tabular-nums text-gray-900">{bombDefusedCount}</dd>
               </div>
@@ -178,7 +178,7 @@ export function TeamOverview() {
               {lastMatches.map((match) => (
                 <div
                   key={match.checksum}
-                  className="rounded-6 border border-gray-300 bg-gray-75 p-8 transition-colors hover:border-gray-400 hover:bg-gray-200"
+                  className="ds-tile-interactive p-8"
                 >
                   <LastMatch match={match} />
                 </div>

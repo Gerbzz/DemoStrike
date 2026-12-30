@@ -329,7 +329,7 @@ export function PreflightStatusPill({
         ? '#f59e0b'
         : preflight.state === 'blocked'
           ? '#ef4444'
-          : '#8a97b0';
+          : '#727272';
 
   const hlaeTag = preflight.capture?.hlaeVersion ? `HLAE ${preflight.capture.hlaeVersion}` : 'HLAE Preflight';
   const label =

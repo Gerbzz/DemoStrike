@@ -10,7 +10,7 @@ import { describe, durationSeconds, invoke, libraryPathKey, matchRouteKey } from
 import { DemoImport, cancelImport } from './demo-import';
 import type { ImportJob } from './demo-import';
 import type { LibrarySnapshot, MatchSummary } from './match-data';
-import { exportLibraryDcnCatalog, PreflightStatusPill, useCapturePreflight } from './dcn-studio';
+import { exportLibraryDcnCatalog } from './dcn-studio';
 import type { DcnCatalogExportReceipt } from './dcn-studio';
 import { IconDownload, IconExternal, IconFilm, IconFolder, IconRefresh, IconUpload } from './ds-icons';
 
@@ -64,7 +64,6 @@ function SourceMatches({ path, onChangeLibrary }: { path: string; onChangeLibrar
   const [exportingDcn, setExportingDcn] = useState(false);
   const [dcnReceipt, setDcnReceipt] = useState<DcnCatalogExportReceipt | null>(null);
   const [dcnError, setDcnError] = useState('');
-  const { preflight, refreshPreflight } = useCapturePreflight(path);
   const seenCompleted = useRef(new Set<number>());
 
   const table = useTable<MatchSummary>({
@@ -189,7 +188,6 @@ function SourceMatches({ path, onChangeLibrary }: { path: string; onChangeLibrar
           }
           end={
             <div className="flex flex-nowrap items-center gap-8">
-              <PreflightStatusPill preflight={preflight} onRefresh={() => void refreshPreflight()} compact />
               <input
                 aria-label="Find match"
                 placeholder="Filter matches..."
@@ -331,7 +329,6 @@ function SourceMatches({ path, onChangeLibrary }: { path: string; onChangeLibrar
 
 // Replaces upstream MatchesActionBar (which exposed broken WatchMatchButton and no-op RevealMatchesInExplorerButton).
 function CleanEmptyMatchesActionBar() {
-  const { preflight, refreshPreflight } = useCapturePreflight();
   return (
     <ActionBar
       start={
@@ -346,7 +343,6 @@ function CleanEmptyMatchesActionBar() {
           </Link>
         </>
       }
-      end={<PreflightStatusPill preflight={preflight} onRefresh={() => void refreshPreflight()} compact />}
     />
   );
 }
