@@ -126,6 +126,11 @@ jobs:
         working-directory: rust-candidate/upstream/cs-demo-manager
     steps:
       - uses: actions/checkout@v4
+      - name: Restore pinned upstream baseline from archive tag
+        working-directory: ${{ github.workspace }}
+        run: |
+          git fetch --no-tags --depth=1 origin refs/tags/archive/ts-baseline-63c1ac7:refs/tags/archive/ts-baseline-63c1ac7
+          git restore --source=archive/ts-baseline-63c1ac7 --worktree -- rust-candidate/upstream/cs-demo-manager
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -168,6 +173,15 @@ jobs:
           node-version: '22'
       - name: Set up FFmpeg for BT.709 capture QC and 2D radar encode tests
         uses: FedericoCarboni/setup-ffmpeg@v3
+      - name: Restore pinned upstream baseline from archive tag
+        working-directory: ${{ github.workspace }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git fetch --no-tags --depth=1 origin refs/tags/archive/ts-baseline-63c1ac7:refs/tags/archive/ts-baseline-63c1ac7
+          if ($LASTEXITCODE -ne 0) { throw "Failed to fetch archive/ts-baseline-63c1ac7 ($LASTEXITCODE)" }
+          git restore --source=archive/ts-baseline-63c1ac7 --worktree -- rust-candidate/upstream/cs-demo-manager
+          if ($LASTEXITCODE -ne 0) { throw "Failed to restore rust-candidate/upstream/cs-demo-manager ($LASTEXITCODE)" }
       - name: Verify pinned upstream source baseline
         run: python tests/check_upstream_snapshot.py
       - name: Install frontend dependencies on hosted runner

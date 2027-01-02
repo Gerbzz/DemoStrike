@@ -28,6 +28,9 @@ cargo test --locked --manifest-path crates/hlae_scheduler/Cargo.toml
 cargo check --offline --manifest-path rust-candidate/src-tauri/Cargo.toml
 
 # Ported CSDM frontend build & Trap T-43 swap gate
+# (upstream/cs-demo-manager is archived at tag archive/ts-baseline-63c1ac7 rather than tracked on main)
+git fetch --no-tags --depth=1 origin refs/tags/archive/ts-baseline-63c1ac7:refs/tags/archive/ts-baseline-63c1ac7
+git restore --source=archive/ts-baseline-63c1ac7 --worktree -- rust-candidate/upstream/cs-demo-manager
 cd rust-candidate/upstream/cs-demo-manager
 pnpm install --frozen-lockfile --ignore-scripts
 .\node_modules\.bin\vp.cmd build --config ..\..\ported\vite.config.mjs

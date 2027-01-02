@@ -33,6 +33,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Restore pinned upstream baseline from archive tag
+        working-directory: ${{ github.workspace }}
+        run: |
+          git fetch --no-tags --depth=1 origin refs/tags/archive/ts-baseline-63c1ac7:refs/tags/archive/ts-baseline-63c1ac7
+          git restore --source=archive/ts-baseline-63c1ac7 --worktree -- rust-candidate/upstream/cs-demo-manager
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
