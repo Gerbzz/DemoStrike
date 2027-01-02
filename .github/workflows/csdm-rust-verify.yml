@@ -1,0 +1,26 @@
+name: csdm-rust pure-Rust port verification
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'crates/csdm-rust/**'
+      - '.github/workflows/csdm-rust-verify.yml'
+  pull_request:
+    paths:
+      - 'crates/csdm-rust/**'
+      - '.github/workflows/csdm-rust-verify.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run csdm-rust unified test suite (all 2,859 ported TS/TSX modules)
+        run: cargo test --locked --manifest-path crates/csdm-rust/Cargo.toml

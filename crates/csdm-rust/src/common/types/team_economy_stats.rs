@@ -1,0 +1,43 @@
+// Ported from: rust-candidate/upstream/cs-demo-manager/src/common/types/team-economy-stats.ts
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamEconomyStats {
+    pub team_name: String,
+    pub pistol_count: u32,
+    pub pistol_won_count: u32,
+    pub pistol_lost_count: u32,
+    pub pistol_won_as_ct_count: u32,
+    pub pistol_lost_as_ct_count: u32,
+    pub pistol_won_as_t_count: u32,
+    pub pistol_lost_as_t_count: u32,
+    pub eco_count: u32,
+    pub eco_won_count: u32,
+    pub eco_lost_count: u32,
+    pub eco_won_as_ct_count: u32,
+    pub eco_lost_as_ct_count: u32,
+    pub eco_won_as_t_count: u32,
+    pub eco_lost_as_t_count: u32,
+    pub semi_count: u32,
+    pub semi_won_count: u32,
+    pub semi_lost_count: u32,
+    pub semi_won_as_ct_count: u32,
+    pub semi_lost_as_ct_count: u32,
+    pub semi_won_as_t_count: u32,
+    pub semi_lost_as_t_count: u32,
+    pub force_buy_count: u32,
+    pub force_buy_won_count: u32,
+    pub force_buy_lost_count: u32,
+    pub force_buy_won_as_ct_count: u32,
+    pub force_buy_lost_as_ct_count: u32,
+    pub force_buy_won_as_t_count: u32,
+    pub force_buy_lost_as_t_count: u32,
+    pub full_count: u32,
+    pub full_won_count: u32,
+    pub full_lost_count: u32,
+    pub full_won_as_ct_count: u32,
+    pub full_lost_as_ct_count: u32,
+    pub full_won_as_t_count: u32,
+    pub full_lost_as_t_count: u32,
+}
